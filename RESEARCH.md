@@ -289,3 +289,15 @@ drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
 **Cost if adopted:** n/a. Its bundles also carry Python (`tools/scan.py`, preferred over the CLI's own copy) that the CLI runs.
 **Revisit-if:** —
 **Ref:** (pending)
+
+## R22 — OpenTimeline (mateonunez/opentimeline) — reject
+
+**Artifact:** OpenTimeline, pre-1.0 — https://github.com/mateonunez/opentimeline
+**Question:** does it help our user stories (BACKLOG.md entries with acceptance criteria, `scripts/dor_gate.py`, the workflow/TODO queue)?
+**What it does:** A self-hosted shared feed where people and AI agents post "stories": an update with its evidence, replies, corrections and decision marks. Agents post through a built-in MCP server under their own identity. A ranked "For you" feed, a notification bell, search and spaces sit on top.
+**Evidence:** Read the README, `CONTEXT.md` (the domain glossary), `apps/mcp/guide.md` and `packages/events/src/schema.ts` through the GitHub API. Did not clone or run it [unmeasured]. GitHub code search for "acceptance criteria" returned 9 files. In the three I read, "acceptance" means the time the publication transaction committed ("Ingest acceptance") or agent-onboarding verification, never story criteria. [verified: gh api repos/mateonunez/opentimeline/contents/CONTEXT.md (raw) | grep -ci acceptance -> 4, all ingest/read/draft acceptance] The glossary defines Event (post/question/reply), Decision (a record, never approval), and reactions, follows and read positions. [verified: grep -o 'Never approval, task completion.*execute' CONTEXT.md -> "Never approval, task completion or authority to execute"] It has no backlog, estimate, user-story or AC entity. [verified: grep -ciE 'backlog|estimate|user story|acceptance criteri' CONTEXT.md -> 0] Stack: Node 26, pnpm, Next.js, Fastify, PostgreSQL in Docker. [web: README] MIT, 4 stars, created 2026-11-10, last push 2026-11-29. [web: gh repo view]
+**Verdict:** reject
+**Justification:** The name collides with our term: an OpenTimeline "story" is a narrative feed post, not a user story, so the tool has nothing to say about writing, gating or tracking our stories. What it does cover (agents posting findings, decisions, blockers and handoffs with evidence) is already done by concord messages/findings, the HANDOVER store and `DECISIONS.md`. Adopting it would add a fourth channel for the same records, on a Node/Postgres/Docker stack outside our Python/FastAPI/SQLite stack. One piece is worth keeping as a reference: the `timeline_publish_update` posting rule in `apps/mcp/guide.md`, which allows one meaningful finding/decision/blocker/handoff with evidence and remaining work, and no routine progress. It matches the bar we want for concord `update_work` notes.
+**Cost if adopted:** n/a. It would have meant a Node 26 + Postgres + Docker service with per-agent credentials, running alongside concord.
+**Revisit-if:** —
+**Ref:** (pending)
