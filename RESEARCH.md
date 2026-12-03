@@ -301,3 +301,17 @@ drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
 **Cost if adopted:** n/a. It would have meant a Node 26 + Postgres + Docker service with per-agent credentials, running alongside concord.
 **Revisit-if:** —
 **Ref:** (pending)
+
+## R23 — Show HN: Telesma – an autonomous development loop for Claude Code — reject
+
+**Artifact:** Show HN: Telesma – an autonomous development loop for Claude Code — https://news.ycombinator.com/item?id=50641714
+**Question:** does it enhance 20_agentflow?
+**What it does:** [inference] Telesma is an MIT Ralph-loop wrapper for Claude Code (spec→clarify→PLAN.md→implement/test/commit loop, --adopt for existing code). It overlaps 20_agentflow's core scope, and its usage cost is unquantified. Prior similar loop/orchestrator candidates (R13–R22) were all rejected.
+**Evidence:** stored snapshot SHA-256 2f965387f57b3a99bfcdb8c30f4f6857addc341996e70d311bfcc8ed4c1b4ff4; runtime capability [unmeasured].
+**Verdict:** reject
+**Justification:** [inference] Gap claimed: a plan-driven autonomous loop with a spec clarification phase, file-based state that survives compaction, per-task acceptance criteria enforced by the launcher and git hooks, phase-level release proposals, and an --adopt survey that writes AS_BUILT.md for existing code. Existing coverage: 20_agentflow covers agentic task execution and loop orchestration. 60_skillengineering, mop and workflow cover plan/task loops and deferral handling. mp-to-spec, mp-to-tickets, mp-tdd and mp-implement cover spec→tickets→TDD implementation. main-7 (ASES CLI) builds and installs Claude Code skills, hooks, agents and slash commands. resume-handover covers state continuity across sessions. The only partially novel pieces are the --adopt AS_BUILT survey and the git-history digest, and they are better mined as ideas than adopted as a parallel framework. Costs: a second competing loop framework, heavy plan usage (the README admits this), and lock-in to telesma/ directory conventions.
+**Cost if adopted:** n/a
+**Revisit-if:** —
+**Ref:** gap:144 rev:ebd9720f873f4ee28e9c6a6f6b7fac6d
+source: gap 144
+drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
