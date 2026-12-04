@@ -1,6 +1,6 @@
 ## Ready
 
-### US-GOV-DEBT-41: Multi-segment id story [16d]
+### US-GOV-DEBT-41: Multi-segment id story `[operator]` [16d]
 
 **As a** operator,
 **I want** the rows drained,

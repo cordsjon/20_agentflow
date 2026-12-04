@@ -63,7 +63,7 @@ def test_normal_fail_low_score_and_no_link(work):
     assert "stale-score" in reasons
 
 
-ENTRY_STORY = ("# BACKLOG\n\n## Ready\n\n### US-E-01: Entry-scored story [15d]\n"
+ENTRY_STORY = ("# BACKLOG\n\n## Ready\n\n### US-E-01: Entry-scored story `[operator]` [15d]\n"
                "**As a** user, **I want** x, **so that** y.\n- [ ] AC-01: checkable\n"
                "spec-panel: 7.5 (2026-09-27, body:000000000000)\n\n**Priority:** P2 · **State:** Ready\n")
 
@@ -210,9 +210,9 @@ def test_narrative_over_three_lines_counts_for_an_id_without_a_number(tmp_path):
     assert "no-user-story" not in verdict(r)["reasons"]
 
 
-TRIVIAL_STORY = ("# BACKLOG\n\n## Ready\n\n### US-N-01: Add a --quiet flag `[trivial]`\n"
+TRIVIAL_STORY = ("# BACKLOG\n\n## Ready\n\n### US-N-01: Add a --quiet flag `[trivial]` `[operator]`\n"
                  "**As a** user, **I want** a flag, **so that** less noise.\n- [ ] AC-01: flag exists\n\n**State:** Ready\n")
-HEAVY_STORY = ("# BACKLOG\n\n## Ready\n\n### US-H-01: Introduce a new table for runs\n"
+HEAVY_STORY = ("# BACKLOG\n\n## Ready\n\n### US-H-01: Introduce a new table for runs `[operator]`\n"
                "**As a** user, **I want** runs persisted, **so that** history.\n- [ ] AC-01: table exists\n"
                "spec-panel: 8.0 (2026-11-08, body:000000000000)\n\n**State:** Ready\n")
 
@@ -263,7 +263,7 @@ def test_track_override_none(work):
 
 
 SPANS_DAYS_STORY = (
-    "# BACKLOG\n\n## Ready\n\n### US-D-01: Calendar-bound story [0d]\n"
+    "# BACKLOG\n\n## Ready\n\n### US-D-01: Calendar-bound story `[operator]` [0d]\n"
     "**As a** operator, **I want** x, **so that** y.\n"
     "- [ ] AC-01: Schedule comment cites the measured run length (median 42 min, 7 days to 2026-12-04).\n"
     "- [ ] AC-02: Three consecutive scheduled runs end with status 4.\n"
@@ -284,3 +284,205 @@ def test_ac_whose_proof_waits_on_the_calendar_fails(tmp_path):
     reasons = verdict(run(backlog, "US-D-01", "--skip-score"))["reasons"]
     assert [r for r in reasons if r.startswith("ac-spans-days")] == [
         "ac-spans-days:AC-02", "ac-spans-days:AC-03", "ac-spans-days:AC-09"]
+
+
+# --- US-PLANE-04: agent-ready rules ------------------------------------------------------
+
+def _gate():
+    sys.path.insert(0, str(GATE.parent))
+    import dor_gate
+    return dor_gate
+
+
+def _ar(reasons):
+    return [r for r in reasons if r.startswith(_gate().AGENT_READY_PREFIXES)]
+
+
+def human(backlog: Path, selector: str, *extra: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(GATE), str(backlog), selector, *extra],
+                          capture_output=True, text=True)
+
+
+def with_plane(tmp_path: Path, fixture: str, plane_yaml: str | None) -> Path:
+    """A fixture copied to tmp_path/BACKLOG.md, with roadmap/plane.yaml next to it."""
+    b = tmp_path / "BACKLOG.md"
+    shutil.copy(FIX / fixture, b)
+    if plane_yaml is not None:
+        (tmp_path / "roadmap").mkdir(exist_ok=True)
+        (tmp_path / "roadmap" / "plane.yaml").write_text(plane_yaml)
+    return b
+
+
+TWO_AC = ["### US-X-01: two", "- [ ] AC-01: a", "  - verify: x", "- [ ] AC-02: b", "  - verify: y",
+          "**Enabler of:** US-Y-01", "**Effort:** S"]
+
+
+@pytest.mark.parametrize("reason", [
+    "too-many-acs:5",
+    "effort:L",                                    # the footer's L, not the quoted `**Effort:** S`
+    "no-verify:AC-02",
+    "multi-project:20_agentflow,00_Governance",    # the quoted `**Tags:**` `[operator]` does not exempt
+    "open-question:9",
+    "outward-step:AC-03",
+])
+def test_agent_ready_reason(reason):
+    r = run(FIX / "backlog_agent_ready_fail.md", "US-AR-01", "--skip-score")
+    assert r.returncode == 1
+    assert reason in verdict(r)["reasons"]
+
+
+def test_open_question_skips_faq_quoted_q_and_assumptions():
+    """One bare q: line counts; faq:, a quoted `q:`, an annotated A-line and a multi-line A-body do not."""
+    reasons = verdict(run(FIX / "backlog_agent_ready_fail.md", "US-AR-01", "--skip-score"))["reasons"]
+    assert [x for x in reasons if x.startswith("open-question:")] == ["open-question:9"]
+
+
+@pytest.mark.parametrize("sid,present", [
+    ("US-AR-04", True),     # no value line
+    ("US-AR-05", False),    # Enabler-of an epic anchor
+    ("US-AR-06", False),    # Metric line
+    ("US-AR-08", True),     # malformed Metric and empty Enabler-of
+    ("US-AR-09", True),     # valid Metric only in the linked spec
+])
+def test_no_value_or_enabler(sid, present):
+    reasons = verdict(run(FIX / "backlog_agent_ready_novalue.md", sid, "--skip-score"))["reasons"]
+    assert ("no-value-or-enabler" in reasons) is present, reasons
+
+
+def test_agent_ready_pass_fixture_passes():
+    r = run(FIX / "backlog_agent_ready_pass.md", "US-AR-02", "--skip-score")
+    assert r.returncode == 0 and verdict(r)["reasons"] == [], r.stdout
+
+
+def test_agent_ready_reasons_direct_default_cfg(tmp_path):
+    g = _gate()
+    cfg, label = g.load_agent_ready_config(tmp_path / "BACKLOG.md")
+    assert label == "defaults"
+    assert sorted(g.agent_ready_reasons(["### US-X-01: bare", "- [ ] AC-01: do it"], cfg)) == [
+        "effort:unset", "no-value-or-enabler", "no-verify:AC-01"]
+
+
+def test_agent_ready_reasons_direct_custom_cfg(tmp_path):
+    g = _gate()
+    cfg, _ = g.load_agent_ready_config(tmp_path / "BACKLOG.md")
+    assert g.agent_ready_reasons(TWO_AC, dict(cfg, max_acs=1)) == ["too-many-acs:2"]
+
+
+def test_max_acs_boundary(tmp_path):
+    g = _gate()
+    cfg, _ = g.load_agent_ready_config(tmp_path / "BACKLOG.md")
+    four = TWO_AC[:5] + ["- [ ] AC-03: c", "  - verify: z", "- [ ] AC-04: d", "  - verify: w"] + TWO_AC[5:]
+    assert g.agent_ready_reasons(four, cfg) == []
+    five = four[:9] + ["- [ ] AC-05: e", "  - verify: v"] + four[9:]
+    assert g.agent_ready_reasons(five, cfg) == ["too-many-acs:5"]
+
+
+def test_single_ac_outward_story_is_its_own_story(tmp_path):
+    g = _gate()
+    cfg, _ = g.load_agent_ready_config(tmp_path / "BACKLOG.md")
+    one = ["### US-X-01: ship", "- [ ] AC-01: deploy the bundle", "  - verify: x",
+           "**Enabler of:** US-Y-01", "**Effort:** S"]
+    assert g.agent_ready_reasons(one, cfg) == []
+    two = one[:3] + ["- [ ] AC-02: b", "  - verify: y"] + one[3:]
+    assert g.agent_ready_reasons(two, cfg) == ["outward-step:AC-01"]
+
+
+@pytest.mark.parametrize("sid", ["US-AR-03", "US-AR-07"])  # operator on the title / on the Tags line
+def test_operator_tag_exempts(sid):
+    v = verdict(run(FIX / "backlog_agent_ready_fail.md", sid, "--skip-score"))
+    assert _ar(v["reasons"]) == [], v["reasons"]
+
+
+@pytest.mark.parametrize("story,sid,track", [(HEAVY_STORY, "US-H-01", "heavy"),
+                                             (TRIVIAL_STORY, "US-N-01", "none")])
+def test_heavy_and_none_tracks_get_the_rules(tmp_path, story, sid, track):
+    b = tmp_path / "BACKLOG.md"
+    b.write_text(story.replace(" `[operator]`", ""))
+    v = verdict(run(b, sid, "--skip-score"))
+    assert v["track"] == track and "no-verify:AC-01" in v["reasons"], v
+
+
+@pytest.mark.parametrize("fixture,track", [("backlog_buglite_pass.md", "bug-lite"),
+                                           ("backlog_hotfix_pass.md", "hotfix")])
+def test_lite_tracks_get_no_agent_ready_reasons(fixture, track):
+    r = run(FIX / fixture, "Crash on save")
+    v = verdict(r)
+    assert r.returncode == 0 and v["track"] == track and v["reasons"] == []
+
+
+def test_dor_config_defaults_line():
+    r = human(FIX / "backlog_agent_ready_pass.md", "US-AR-02", "--skip-score")
+    assert r.stdout.splitlines()[-2:] == ["DOR-CONFIG: defaults", "DOR-VERDICT: PASS"], r.stdout
+    assert verdict(run(FIX / "backlog_agent_ready_pass.md", "US-AR-02", "--skip-score"))["config"] == "defaults"
+
+
+def test_dor_config_on_not_found():
+    r = run(FIX / "backlog_agent_ready_pass.md", "US-NOPE-99", "--skip-score")
+    v = verdict(r)
+    assert r.returncode == 2 and v["config"] == "defaults" and v["reasons"] == ["not-found"]
+
+
+def test_config_override(tmp_path):
+    b = with_plane(tmp_path, "backlog_agent_ready_pass.md", "agent_ready:\n  max_acs: 1\n")
+    r = human(b, "US-AR-02", "--skip-score")
+    assert r.returncode == 1
+    assert "FAIL too-many-acs:2" in r.stdout.splitlines()
+    assert f"DOR-CONFIG: {tmp_path / 'roadmap' / 'plane.yaml'}" in r.stdout.splitlines()
+
+
+@pytest.mark.parametrize("plane_yaml", [
+    "agent_ready: [\n",                              # parse failure
+    "agent_ready:\n  max_acs: banana\n",             # wrong type
+    'agent_ready:\n  enabled: "false"\n',            # quoted: a string, not the off switch
+    "agent_ready:\n  enabled: false\n  efforts: [\n",  # off switch inside a broken block
+])
+def test_config_unreadable_fails_closed_and_skips_the_rules(tmp_path, plane_yaml):
+    b = with_plane(tmp_path, "backlog_agent_ready_pass.md", plane_yaml)
+    r = run(b, "US-AR-02", "--skip-score")
+    assert r.returncode == 1
+    assert verdict(r)["reasons"] == [f"config-unreadable:{tmp_path / 'roadmap' / 'plane.yaml'}"]
+
+
+def test_config_unreadable_ignored_by_buglite(tmp_path):
+    b = with_plane(tmp_path, "backlog_buglite_pass.md", "agent_ready:\n  enabled: false\n  efforts: [\n")
+    assert human(b, "Crash on save").returncode == 0
+
+
+def test_runner_block_is_skipped_and_block_list_parses(tmp_path):
+    plane_yaml = ('runner: [\nsteps:\n    - {name: a, run: "x: y"}\n    - name: b\n      args: [1, 2]\n'
+                  "agent_ready:\n  max_acs: 1\n  efforts:\n    - L\n  verify_bins: [pytest]\n")
+    b = with_plane(tmp_path, "backlog_agent_ready_pass.md", plane_yaml)
+    r = human(b, "US-AR-02", "--skip-score")
+    out = r.stdout.splitlines()
+    assert r.returncode == 1 and "FAIL too-many-acs:2" in out and "FAIL effort:M" in out
+    assert not any(x.startswith("FAIL config-unreadable") for x in out)
+    cfg, label = _gate().load_agent_ready_config(b)
+    assert (cfg["verify_bins"], cfg["efforts"], label) == (["pytest"], ["L"], str(tmp_path / "roadmap" / "plane.yaml"))
+
+
+def test_enabled_false_switches_the_rules_off(tmp_path):
+    b = with_plane(tmp_path, "backlog_agent_ready_fail.md", "agent_ready:\n  enabled: false\n")
+    v = verdict(run(b, "US-AR-01", "--skip-score"))
+    assert _ar(v["reasons"]) == []
+    assert v["config"] == f"{tmp_path / 'roadmap' / 'plane.yaml'} (agent-ready off)"
+
+
+def test_agent_ready_digest_absent_present_unreadable(tmp_path):
+    g = _gate()
+    b = with_plane(tmp_path, "backlog_agent_ready_pass.md", None)
+    entry, _ = g.find_entry(b, "US-AR-02")
+    absent = g.agent_ready_digest(entry.lines, b)
+    (tmp_path / "roadmap").mkdir()
+    (tmp_path / "roadmap" / "plane.yaml").write_text("agent_ready:\n  max_acs: 3\n")
+    present = g.agent_ready_digest(entry.lines, b)
+    (tmp_path / "roadmap" / "plane.yaml").unlink()
+    (tmp_path / "roadmap" / "plane.yaml").mkdir()     # exists, cannot be read as a file
+    unreadable = g.agent_ready_digest(entry.lines, b)
+    assert len({absent, present, unreadable}) == 3
+
+
+def test_gate_runs_without_site_packages():
+    """Stdlib-only contract: an `import yaml` in the gate would fail under -I -S."""
+    r = subprocess.run([sys.executable, "-I", "-S", str(GATE), str(FIX / "backlog_agent_ready_pass.md"),
+                        "US-AR-02", "--skip-score", "--json"], capture_output=True, text=True, cwd=ROOT)
+    assert r.returncode == 0, r.stdout + r.stderr

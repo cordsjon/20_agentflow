@@ -1,6 +1,6 @@
 ## Ready
 
-### US-X-01: Real story
+### US-X-01: Real story `[operator]`
 **As a** user, **I want** x, **so that** y.
 - AC-01: fine
 

@@ -5,9 +5,17 @@
                                 [--track none|normal|heavy|bug-lite|hotfix] [--json] [--skip-score]
 
 Exit 0 pass · 1 fail (one reason per line) · 2 not-found / ambiguous.
-Human mode ends with `DOR-VERDICT: PASS` or `DOR-VERDICT: FAIL: <first reason>`.
-`--json` prints {story, track, pass, reasons[], counts{us,ac}, panels[], lenses[], policy_basis}
-as the first line.
+Human mode ends with `DOR-CONFIG: <plane.yaml path | defaults>` then `DOR-VERDICT: PASS` or
+`DOR-VERDICT: FAIL: <first reason>`.
+`--json` prints {story, track, pass, reasons[], counts{us,ac}, panels[], lenses[], policy_basis,
+config} as the first line.
+
+Agent-ready rules (US-PLANE-04), tracks normal/heavy/none: `agent_ready_reasons()` adds
+too-many-acs, effort, no-verify, multi-project, open-question, outward-step and
+no-value-or-enabler (AGENT_READY_PREFIXES), read from the entry's own lines only. Thresholds
+come from `<BACKLOG dir>/roadmap/plane.yaml` block `agent_ready` (max_acs 4, efforts [S, M],
+verify_key verify, enabled true); an unreadable block fails closed with config-unreadable.
+An `operator` tag (title line or `**Tags:**` line) or `enabled: false` skips these reasons only.
 
 Entry = a title line plus its body. Title forms: a heading `^#{2,4} ` or a
 top-level list item `^- **…**` (its title is the bold text only). A heading entry ends at the next heading of equal
@@ -109,6 +117,19 @@ LITE_LINES = {  # reason-suffix -> phrase that must appear (case-insensitive)
     "estimate": "estimate",
 }
 
+# Agent-ready rules (US-PLANE-04): a story an unattended session cannot close fails the gate.
+AGENT_READY_PREFIXES = ("too-many-acs:", "effort:", "no-verify:", "multi-project:",
+                        "open-question:", "outward-step:", "no-value-or-enabler", "config-unreadable:")
+AGENT_READY_DEFAULTS = {"max_acs": 4, "efforts": ["S", "M"], "verify_key": "verify", "enabled": True}
+OUTWARD_WORDS = ("publish", "deploy", "rotate", "rotation", "rsync", "lftp", "ftp", "upload", "DNS", "cutover")
+OUTWARD_RE = re.compile(r"\b(?:" + "|".join(map(re.escape, OUTWARD_WORDS)) + r")\b", re.IGNORECASE)
+PROJECT_TAG_RE = re.compile(r"^\d{2}_[A-Za-z0-9_-]+$")
+OPEN_Q_RE = re.compile(r"\bq:")
+ASSUMPTION_RE = re.compile(r"^\s*- A-\d+\b")
+METRIC_RE = re.compile(r"^\*\*Metric:\*\*\s+\S+\s+from\s+\S.*\s+toward\s+\S")
+ENABLER_RE = re.compile(r"^\*\*Enabler of:\*\*\s+US-")
+TAGS_MARKER, EFFORT_MARKER = "**Tags:**", "**Effort:**"
+
 
 @dataclass
 class Entry:
@@ -130,6 +151,7 @@ class Result:
     panels: list[str] = field(default_factory=list)
     lenses: list[str] = field(default_factory=list)
     policy_basis: str = ""
+    config: str = ""  # DOR-CONFIG: the plane.yaml path, or `defaults`
 
     @property
     def passed(self) -> bool:
@@ -294,7 +316,210 @@ def _check_lite(entry: Entry, res: Result, hotfix: bool) -> None:
             res.reasons.append(f"dor-lite-missing:{suffix}")
 
 
+def _outside_code(line: str, marker: str) -> int:
+    """Index of the first `marker` in `line` outside an inline code span, else -1."""
+    spans = [m.span() for m in CODE_SPAN_RE.finditer(line)]
+    i = line.find(marker)
+    while i != -1 and any(a <= i < b for a, b in spans):
+        i = line.find(marker, i + 1)
+    return i
+
+
+def story_tags(entry_lines: list[str]) -> list[str]:
+    """Backticked tags on the title line plus those after the first live `**Tags:**` marker,
+    as written, deduplicated, title line first. `_track()` keeps reading the title line only."""
+    if not entry_lines:
+        return []
+    found = TAG_RE.findall(entry_lines[0])
+    for ln in entry_lines:
+        i = _outside_code(ln, TAGS_MARKER)
+        if i != -1:
+            found += TAG_RE.findall(ln[i + len(TAGS_MARKER):])
+            break
+    return list(dict.fromkeys(found))
+
+
+def effort_value(entry_lines: list[str]) -> str | None:
+    """Text after the first live `**Effort:**`, up to the next ` · `; None when absent or empty."""
+    for ln in entry_lines:
+        i = _outside_code(ln, EFFORT_MARKER)
+        if i != -1:
+            return ln[i + len(EFFORT_MARKER):].split(" · ")[0].strip() or None
+    return None
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _body_end(lines: list[str], i: int) -> int:
+    """End (exclusive) of line i's indented body: the first non-blank line indented at or
+    below line i's level. Blank lines are skipped, not terminators."""
+    j = i + 1
+    while j < len(lines) and (not lines[j].strip() or _indent(lines[j]) > _indent(lines[i])):
+        j += 1
+    return j
+
+
+def _ac_id(line: str) -> str:
+    return re.search(r"AC-\d+", line, re.IGNORECASE).group(0)
+
+
+def agent_ready_reasons(entry_lines: list[str], cfg: dict) -> list[str]:
+    """The seven agent-ready rules over the entry's own lines (never the linked spec).
+    Pure: applies no exemption and reads no file; the caller judges track, tag and `enabled`."""
+    reasons: list[str] = []
+    ac_idx = [i for i, ln in enumerate(entry_lines) if AC_RE.match(ln)]
+    if len(ac_idx) > cfg["max_acs"]:
+        reasons.append(f"too-many-acs:{len(ac_idx)}")
+    effort = effort_value(entry_lines)
+    if effort not in cfg["efforts"]:
+        reasons.append(f"effort:{effort or 'unset'}")
+    verify_re = re.compile(rf"^\s*- {re.escape(cfg['verify_key'])}:\s*\S")
+    for i in ac_idx:
+        if not any(verify_re.match(ln) for ln in entry_lines[i + 1:_body_end(entry_lines, i)]):
+            reasons.append(f"no-verify:{_ac_id(entry_lines[i])}")
+    projects = [t for t in story_tags(entry_lines) if PROJECT_TAG_RE.match(t)]
+    if len(projects) > 1:
+        reasons.append("multi-project:" + ",".join(projects))
+    assumption = set()
+    for i, ln in enumerate(entry_lines):
+        if ASSUMPTION_RE.match(ln):
+            assumption.update(range(i, _body_end(entry_lines, i)))
+    reasons += [f"open-question:{i + 1}" for i, ln in enumerate(entry_lines)
+                if i not in assumption and OPEN_Q_RE.search(CODE_SPAN_RE.sub("", ln))]
+    if len(ac_idx) >= 2:
+        reasons += [f"outward-step:{_ac_id(entry_lines[i])}" for i in ac_idx if OUTWARD_RE.search(entry_lines[i])]
+    if not any(METRIC_RE.match(ln) or ENABLER_RE.match(ln) for ln in entry_lines):
+        reasons.append("no-value-or-enabler")
+    return reasons
+
+
+class _ConfigError(ValueError):
+    pass
+
+
+def _strip_comment(text: str) -> str:
+    text = text.strip()
+    return text if text[:1] in ("'", '"') else re.sub(r"\s+#.*$", "", text)
+
+
+def _scalar(text: str):
+    text = text.strip()
+    if not text:
+        raise _ConfigError("empty value")
+    if text[0] in "\"'":
+        if len(text) < 2 or text[-1] != text[0]:
+            raise _ConfigError(f"unclosed quote: {text}")
+        return text[1:-1]
+    if text[0] in "[]{}&*!|>%@`":
+        raise _ConfigError(f"unsupported value: {text}")
+    if text in ("true", "false"):
+        return text == "true"
+    return int(text) if re.fullmatch(r"-?\d+", text) else text
+
+
+def _value(text: str):
+    if text.startswith("["):
+        if not text.endswith("]"):
+            raise _ConfigError(f"unclosed list: {text}")
+        inner = text[1:-1].strip()
+        return [_scalar(x) for x in inner.split(",")] if inner else []
+    return _scalar(text)
+
+
+def _parse_agent_ready(text: str) -> dict:
+    """The top-level `agent_ready:` block: scalars, inline lists, block lists. Every other
+    top-level block is skipped unparsed. Raises _ConfigError on anything else."""
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if re.match(r"agent_ready\s*:", ln)), None)
+    if start is None:
+        return {}
+    if _strip_comment(lines[start].split(":", 1)[1]):
+        raise _ConfigError("agent_ready is not a block mapping")
+    out: dict = {}
+    key_indent, pending = None, None
+    for ln in lines[start + 1:]:
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        ind = _indent(ln)
+        if ind == 0:
+            break                                   # the next column-0 key ends the block
+        key_indent = ind if key_indent is None else key_indent
+        if pending and (ind > key_indent or (ind == key_indent and s.startswith("-"))):
+            if not (s == "-" or s.startswith("- ")):
+                raise _ConfigError(f"nested mapping under {pending}")
+            out[pending] = (out[pending] or []) + [_scalar(_strip_comment(s[1:]))]
+            continue
+        m = re.fullmatch(r"([A-Za-z_][\w-]*):(?:\s+(.*))?", s)
+        if ind != key_indent or not m or m.group(1) in out:
+            raise _ConfigError(f"unparsed line: {ln}")
+        value = _strip_comment(m.group(2) or "")
+        out[m.group(1)] = _value(value) if value else None
+        pending = None if value else m.group(1)
+    return out
+
+
+def _validated(raw: dict) -> dict:
+    cfg = dict(AGENT_READY_DEFAULTS, efforts=list(AGENT_READY_DEFAULTS["efforts"]))
+    cfg.update(raw)
+    if type(cfg["max_acs"]) is not int or cfg["max_acs"] < 1:
+        raise _ConfigError("max_acs must be a positive integer")
+    if not isinstance(cfg["efforts"], list) or not all(isinstance(e, str) and e for e in cfg["efforts"]):
+        raise _ConfigError("efforts must be a list of non-empty strings")
+    if not isinstance(cfg["verify_key"], str) or not cfg["verify_key"]:
+        raise _ConfigError("verify_key must be a non-empty string")
+    if type(cfg["enabled"]) is not bool:
+        raise _ConfigError("enabled must be true or false")
+    return cfg
+
+
+def plane_yaml_path(backlog: Path) -> Path:
+    return Path(backlog).parent / "roadmap" / "plane.yaml"
+
+
+def load_agent_ready_config(backlog: Path) -> tuple[dict | None, str]:
+    """(cfg, label) from <dir of backlog>/roadmap/plane.yaml, read with a stdlib parser.
+    cfg None = unreadable (fail closed); label = the path when the file exists, else `defaults`."""
+    path = plane_yaml_path(backlog)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError):
+        return _validated({}), "defaults"
+    except (OSError, UnicodeDecodeError):
+        return None, str(path)
+    try:
+        return _validated(_parse_agent_ready(text)), str(path)
+    except _ConfigError:
+        return None, str(path)
+
+
+def agent_ready_digest(entry_lines: list[str], backlog: Path) -> str:
+    """Changes whenever the agent-ready verdict may change: the entry text (no State line), the
+    Effort value, the tags and plane.yaml's bytes (`defaults` absent, `unreadable`). Never raises."""
+    try:
+        conf = b"file:" + plane_yaml_path(backlog).read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        conf = b"defaults"
+    except OSError:
+        conf = b"unreadable"
+    h = hashlib.sha256()
+    for part in (entry_digest(entry_lines), effort_value(entry_lines) or "", ",".join(story_tags(entry_lines))):
+        h.update(part.encode("utf-8") + b"\0")
+    h.update(conf)
+    return h.hexdigest()[:12]
+
+
 def check(backlog: Path, selector: str, *, track: str | None, skip_score: bool) -> tuple[int, Result]:
+    cfg, label = load_agent_ready_config(backlog)       # read on every run, so DOR-CONFIG always prints
+    code, res = _check(backlog, selector, track=track, skip_score=skip_score, cfg=cfg, label=label)
+    res.config = f"{label} (agent-ready off)" if cfg is not None and cfg["enabled"] is False else label
+    return code, res
+
+
+def _check(backlog: Path, selector: str, *, track: str | None, skip_score: bool,
+           cfg: dict | None, label: str) -> tuple[int, Result]:
     entry, err = find_entry(backlog, selector)
     if entry is None:
         return 2, Result(story=selector, track=track or "unknown", reasons=[err])
@@ -322,6 +547,13 @@ def check(backlog: Path, selector: str, *, track: str | None, skip_score: bool) 
         _check_lite(entry, res, hotfix=True)
     else:
         return 2, Result(story=story, track=t, reasons=[f"unknown-track:{t}"])
+    # Agent-ready rules: tracks normal/heavy/none, not `operator`-tagged, repo not switched off.
+    # The exemptions skip only these reasons; every structural reason above still ran.
+    if t in ("none", "normal", "heavy") and "operator" not in {x.lower() for x in story_tags(entry.lines)}:
+        if cfg is None:
+            res.reasons.append(f"config-unreadable:{label}")
+        elif cfg["enabled"]:
+            res.reasons.extend(agent_ready_reasons(entry.lines, cfg))
     return (0 if res.passed else 1), res
 
 
@@ -341,10 +573,11 @@ def main(argv: list[str] | None = None) -> int:
     if a.json:
         print(json.dumps({"story": res.story, "track": res.track, "pass": res.passed,
                           "reasons": res.reasons, "counts": res.counts, "panels": res.panels,
-                          "lenses": res.lenses, "policy_basis": res.policy_basis}))
+                          "lenses": res.lenses, "policy_basis": res.policy_basis, "config": res.config}))
         return code
     for r in res.reasons:
         print(f"FAIL {r}")
+    print(f"DOR-CONFIG: {res.config}")
     print("DOR-VERDICT: PASS" if code == 0 else f"DOR-VERDICT: FAIL: {res.reasons[0]}")
     return code
 

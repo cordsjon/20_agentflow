@@ -1,6 +1,6 @@
 ## Ready
 
-### US-T-01: Titled story `[feature]`
+### US-T-01: Titled story `[feature]` `[operator]`
 **As a** user, **I want** x, **so that** y.
 - AC-01: something checkable
 
