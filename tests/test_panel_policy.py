@@ -101,6 +101,18 @@ def test_keyword_adds_business_lens_only():
     assert "business" in p.lenses and p.panels == ["spec-panel", "test-panel"]
 
 
+def test_story_input_skips_link_inside_code_span(tmp_path):
+    """A quoted line shape (`- [t](x.md) — hook`) must not pull x.md in as the spec."""
+    (tmp_path / "x.md").write_text("SPEC-BODY-MARKER\n")
+    backlog = tmp_path / "BACKLOG.md"
+    backlog.write_text("# B\n\n## Ready\n\n" + story(want="to match `- [t](x.md) — hook` lines"))
+    _, text, _ = pp.story_input(backlog, "US-D-01")
+    assert "SPEC-BODY-MARKER" not in text
+    backlog.write_text("# B\n\n## Ready\n\n" + story(want="to follow [t](x.md)"))
+    _, text, _ = pp.story_input(backlog, "US-D-01")
+    assert "SPEC-BODY-MARKER" in text
+
+
 def test_cli_resolve_prints_json(tmp_path, monkeypatch):
     backlog = tmp_path / "BACKLOG.md"
     backlog.write_text("# B\n\n## Ready\n\n" + story(title="Thing `[trivial]`"))

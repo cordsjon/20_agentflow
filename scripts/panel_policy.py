@@ -209,6 +209,9 @@ _TOP_ITEM_RE = re.compile(r"^(?:- |\d+\. )")
 _TAG_RE = re.compile(r"`\[([^\]]+)\]`")
 _ID_RE = re.compile(r"\bUS-[A-Z0-9]+(?:-[A-Z0-9]+)*-[0-9]+\b")
 _LINK_RE = re.compile(r"\]\(([^)\s]+\.md)\)")
+# Same rule as dor_gate.CODE_SPAN_RE (not imported: dor_gate imports this module): a link
+# quoted inside an inline code span (`- [title](file.md) — hook`) is text, not the spec.
+_CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 
 
 def _find_entry(lines: list[str], selector: str) -> tuple[str, list[str]] | None:
@@ -240,7 +243,7 @@ def story_input(backlog: Path, selector: str) -> tuple[str, str, set[str]] | Non
         return None
     title, lines = found
     text = "\n".join(lines)
-    link = _LINK_RE.search(text)
+    link = _LINK_RE.search(_CODE_SPAN_RE.sub("", text))
     if link:
         spec = (backlog.parent / link.group(1)).resolve()
         if spec.exists():
