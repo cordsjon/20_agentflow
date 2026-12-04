@@ -67,6 +67,9 @@ SCORE_RE = PANEL_SCORE_RE  # kept name: backlog_dor_pipeline / dor_score_write u
 LINK_RE = re.compile(r"\]\(([^)\s]+\.md)\)")
 US_ID_LINE_RE = re.compile(rf"^\s*(?:#{{2,4}} |\*\*|- \*\*)?{ID_PAT}\b")
 AS_A_RE = re.compile(r"\bAs an?\**\s.*\bI want\b", re.IGNORECASE)
+# The narrative layout backlog_add.py writes puts "I want" on the line after "As a":
+AS_A_HEAD_RE = re.compile(r"^\s*\**As an?\**\s", re.IGNORECASE)
+I_WANT_LINE_RE = re.compile(r"^\s*\**I want\b", re.IGNORECASE)
 AC_RE = re.compile(r"^\s*- (?:\[[ x]\] )?(?:\*\*)?AC-\d+", re.IGNORECASE)
 REVIEW_MARKERS = ("\n## Duo review", "\n## Codex review")
 THRESHOLD = 7.0
@@ -199,7 +202,8 @@ def _count_us_ac(text: str) -> dict:
     # A story is marked by its id line; "As a … I want" counts only where no id line
     # exists, so a titled story's own "As a" sentence is not a second story.
     us_idx = [i for i, ln in enumerate(lines) if US_ID_LINE_RE.match(ln)] \
-        or [i for i, ln in enumerate(lines) if AS_A_RE.search(ln)]
+        or [i for i, ln in enumerate(lines) if AS_A_RE.search(ln)
+            or (AS_A_HEAD_RE.match(ln) and i + 1 < len(lines) and I_WANT_LINE_RE.match(lines[i + 1]))]
     ac_idx = [i for i, ln in enumerate(lines) if AC_RE.match(ln)]
     return {"us": len(us_idx), "ac": len(ac_idx), "_us_idx": us_idx, "_ac_idx": ac_idx}
 

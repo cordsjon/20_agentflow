@@ -185,6 +185,19 @@ def test_multi_segment_id_and_body_bullets_mentioning_it(work):
     assert v["story"] == "US-GOV-DEBT-41" and v["counts"] == {"us": 1, "ac": 1}
 
 
+def test_narrative_over_three_lines_counts_for_an_id_without_a_number(tmp_path):
+    """An epic anchor (US-PLANE-LANES-EPIC) has no id line the gate knows, so the story is found by its
+    "As a … I want" sentence. backlog_add.py narrative writes that over three lines; 2026-12-04 two
+    anchors failed no-user-story on it."""
+    b = tmp_path / "BACKLOG.md"
+    b.write_text("# BACKLOG\n\n## Refining\n\n### US-X-LANES-EPIC: [EPIC] lanes `[trivial]`\n\n"
+                 "**As a** solo operator,\n**I want** lanes,\n**so that** order shows.\n\n"
+                 "- [ ] AC-01: children closed\n\n**State:** Refining\n")
+    r = run(b, "US-X-LANES-EPIC")
+    assert verdict(r)["counts"] == {"us": 1, "ac": 1}, r.stdout
+    assert "no-user-story" not in verdict(r)["reasons"]
+
+
 TRIVIAL_STORY = ("# BACKLOG\n\n## Ready\n\n### US-N-01: Add a --quiet flag `[trivial]`\n"
                  "**As a** user, **I want** a flag, **so that** less noise.\n- [ ] AC-01: flag exists\n\n**State:** Ready\n")
 HEAVY_STORY = ("# BACKLOG\n\n## Ready\n\n### US-H-01: Introduce a new table for runs\n"
