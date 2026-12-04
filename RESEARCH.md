@@ -315,3 +315,17 @@ drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
 **Ref:** gap:144 rev:ebd9720f873f4ee28e9c6a6f6b7fac6d
 source: gap 144
 drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
+
+## R24 — Show HN: RIL – A 6ms policy, state-machine, and proof verifier for AI agents — reject
+
+**Artifact:** Show HN: RIL – A 6ms policy, state-machine, and proof verifier for AI agents — https://news.ycombinator.com/item?id=50687518
+**Question:** does it enhance 20_agentflow?
+**What it does:** [inference] RIL is a closed-binary PreToolUse hook that checks agent tool calls against plain-English rules. 20_agentflow has a real gating need, but the engine is closed, only Claude Code is verified, and MCP is not wired in. Existing governance and permission prompts already cover much of it.
+**Evidence:** stored snapshot SHA-256 30029b5dd51e4decb971787a2366882af09c78e8fd2ec28eb457f0cf5da1371b; runtime capability [unmeasured].
+**Verdict:** reject
+**Justification:** [inference] Partial gap: deterministic pre-execution policy gating of agent tool calls (shell/read/write/edit/search/fetch), with secret-read blocking, force-push and destructive-delete blocking, ask-before-publish, and a hash-chained tamper-evident decision log. Existing coverage: 00_Governance (decisions, log-decisions), 40_mcp-gateway (MCP connectors, local env-file credential handling) and native agent permission prompts already provide gating and audit trails. Nearest registry slugs (app_audit_checkpoint, main-7 hook builder) give checkpointing and hook scaffolding but not semantic command analysis. Costs outweigh the gap. The engine is a closed binary in the agent's execution path. Codex, Gemini and Cursor support is unverified. The MCP gateway mode is explicitly not wired in, which is the integration point 20_agentflow would need. The Python SDK is untested against a live model. The vendor says it is a seatbelt, not a sandbox, and can be bypassed. Revisit once MCP integration ships and the
+**Cost if adopted:** n/a
+**Revisit-if:** —
+**Ref:** gap:151 rev:9e8915d66c7a4e96baf618cbcfad94fd
+source: gap 151
+drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
