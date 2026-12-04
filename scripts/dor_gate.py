@@ -23,6 +23,7 @@ stale scripts/panel_policy_data/projects.json fails every story `policy-unavaila
 The digest is SHA-256 of the linked spec's text above its first `## Duo review`
 or `## Codex review` heading, recomputed from the working tree; mismatch = stale-score.
 The spec is the first `](….md)` link inside the entry, resolved from the BACKLOG's dir.
+A link inside an inline code span (`` `[title](file.md)` ``) is quoted text, not a spec link.
 An entry with no spec link is scored on its own text instead: the digest is SHA-256 of
 the entry's lines minus score lines and the `**State:**` line (a state flip is not a
 content change), the title's trailing age counter (`[16d]`) dropped, trailing
@@ -65,6 +66,10 @@ PANEL_SCORE_RE = re.compile(
     r"\((?P<date>\d{4}-\d{2}-\d{2}), body:(?P<digest>[0-9a-f]{12})\)")
 SCORE_RE = PANEL_SCORE_RE  # kept name: backlog_dor_pipeline / dor_score_write use .search() only
 LINK_RE = re.compile(r"\]\(([^)\s]+\.md)\)")
+# An AC that quotes a line shape (`- [title](file.md) — hook`) is not a spec link: matched
+# raw it failed US-GOV-MEMRETIRE-01 `spec-missing:file.md` (2026-12-04), and a superseded
+# AC block keeps the quote, so rewording the live AC could not clear it.
+CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 US_ID_LINE_RE = re.compile(rf"^\s*(?:#{{2,4}} |\*\*|- \*\*)?{ID_PAT}\b")
 AS_A_RE = re.compile(r"\bAs an?\**\s.*\bI want\b", re.IGNORECASE)
 # The narrative layout backlog_add.py writes puts "I want" on the line after "As a":
@@ -203,8 +208,12 @@ def entry_digest(lines: list[str]) -> str:
     return hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()[:12]
 
 
+def _spec_link(text: str) -> re.Match | None:
+    return LINK_RE.search(CODE_SPAN_RE.sub("", text))
+
+
 def spec_path(entry: Entry, backlog: Path) -> Path | None:
-    link = LINK_RE.search(entry.body)
+    link = _spec_link(entry.body)
     return (backlog.parent / link.group(1)).resolve() if link else None
 
 
@@ -234,7 +243,7 @@ def _count_us_ac(text: str) -> dict:
 def _check_normal(entry: Entry, backlog: Path, res: Result, skip_score: bool, panels: list[str]) -> None:
     spec = spec_path(entry, backlog)
     if spec is not None and not spec.exists():
-        res.reasons.append(f"spec-missing:{LINK_RE.search(entry.body).group(1)}")
+        res.reasons.append(f"spec-missing:{_spec_link(entry.body).group(1)}")
         spec = None
 
     counts = _count_us_ac(entry.body)

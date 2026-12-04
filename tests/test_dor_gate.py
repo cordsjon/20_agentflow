@@ -84,6 +84,18 @@ def test_entry_score_without_spec_link(tmp_path):
     assert "stale-score" in verdict(run(backlog, "US-E-01"))["reasons"]
 
 
+def test_link_inside_code_span_is_not_a_spec_link(tmp_path):
+    """An AC quoting a line shape (`- [title](file.md) — hook`) must not be read as the spec."""
+    sys.path.insert(0, str(GATE.parent))
+    import dor_gate
+    backlog = tmp_path / "BACKLOG.md"
+    backlog.write_text(ENTRY_STORY.replace("checkable", "matches `- [title](file.md) — hook` lines"))
+    entry, _ = dor_gate.find_entry(backlog, "US-E-01")
+    assert dor_gate.spec_path(entry, backlog) is None
+    backlog.write_text(backlog.read_text().replace("000000000000", dor_gate.score_digest(entry, backlog)))
+    assert run(backlog, "US-E-01").returncode == 0, "no spec-missing:file.md"
+
+
 def test_stale_score_after_uncommitted_body_edit(work):
     spec = work / "spec_ok.md"
     spec.write_text(spec.read_text().replace("- AC-2: the widget persists.", "- AC-2: the widget persists forever."))
