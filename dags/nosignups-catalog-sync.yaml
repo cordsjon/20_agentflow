@@ -5,4 +5,4 @@
 schedule: "30 4 * * 1"
 steps:
   - name: sync
-    command: python3 /Users/jcords-macmini/projects/20_agentflow/scripts/nosignups_catalog.py sync
+    run: python3 /Users/jcords-macmini/projects/20_agentflow/scripts/nosignups_catalog.py sync
