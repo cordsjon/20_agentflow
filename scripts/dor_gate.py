@@ -71,6 +71,17 @@ AS_A_RE = re.compile(r"\bAs an?\**\s.*\bI want\b", re.IGNORECASE)
 AS_A_HEAD_RE = re.compile(r"^\s*\**As an?\**\s", re.IGNORECASE)
 I_WANT_LINE_RE = re.compile(r"^\s*\**I want\b", re.IGNORECASE)
 AC_RE = re.compile(r"^\s*- (?:\[[ x]\] )?(?:\*\*)?AC-\d+", re.IGNORECASE)
+# Operator rule 2026-12-04: every AC is provable within hours, in the implementing session.
+# Wording whose proof waits on the calendar fails the gate ("three consecutive scheduled
+# runs", "over the first 6 days", "on the 7th day"). Baseline data ("7 days to <date>") and
+# "the next scheduled run" do not match. A watch over days belongs in an alert, not an AC.
+_N = r"(?:\d+|two|three|four|five|six|seven|several|many)"
+AC_SPANS_DAYS_RE = re.compile(
+    rf"\b{_N}\s+consecutive\b|\bconsecutive\s+(?:scheduled|daily|nightly|weekly)\b"
+    rf"|\bover\s+the\s+(?:first|next|last)\s+{_N}\s+(?:full\s+)?(?:days|weeks)\b"
+    rf"|\bon\s+the\s+\d+(?:st|nd|rd|th)\s+day\b|\bday\s+\d+\s+after\b"
+    rf"|\b{_N}\s+(?:full\s+)?(?:days|weeks)\s+after\b|\bfor\s+{_N}\s+(?:full\s+)?(?:days|weeks)\b",
+    re.IGNORECASE)
 REVIEW_MARKERS = ("\n## Duo review", "\n## Codex review")
 THRESHOLD = 7.0
 LITE_LINES = {  # reason-suffix -> phrase that must appear (case-insensitive)
@@ -231,6 +242,10 @@ def _check_normal(entry: Entry, backlog: Path, res: Result, skip_score: bool, pa
         for k, s in enumerate(us_idx):
             if not any(s < a < bounds[k + 1] for a in ac_idx):
                 res.reasons.append(f"us-without-ac:{k + 1}")
+    for ln in entry.body.splitlines():
+        if AC_RE.match(ln) and AC_SPANS_DAYS_RE.search(ln):
+            ac_id = re.search(r"AC-\d+", ln, re.IGNORECASE).group(0)
+            res.reasons.append(f"ac-spans-days:{ac_id}")
 
     if skip_score or not panels:
         return

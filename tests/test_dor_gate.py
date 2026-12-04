@@ -248,3 +248,23 @@ def test_track_override_none(work):
     r = run(work / "backlog_normal_fail.md", "Widget — the epic", "--track", "none")
     assert verdict(r)["track"] == "none"
     assert verdict(r)["reasons"] == ["no-user-story"]  # structure still checked
+
+
+SPANS_DAYS_STORY = (
+    "# BACKLOG\n\n## Ready\n\n### US-D-01: Calendar-bound story [0d]\n"
+    "**As a** operator, **I want** x, **so that** y.\n"
+    "- [ ] AC-01: Schedule comment cites the measured run length (median 42 min, 7 days to 2026-12-04).\n"
+    "- [ ] AC-02: Three consecutive scheduled runs end with status 4.\n"
+    "- [ ] AC-03: Measured over the first 6 full days after the commit, on the 7th day.\n"
+    "> - [ ] AC-04: archived history line: measured 5 days after landing.\n"
+    "- [ ] AC-05: The next scheduled run shows the new scheduleTime.\n"
+    "\n**Priority:** P3 · **State:** Ready\n")
+
+
+def test_ac_whose_proof_waits_on_the_calendar_fails(tmp_path):
+    """Operator rule 2026-12-04: every AC is provable within hours, in the implementing session."""
+    backlog = tmp_path / "BACKLOG.md"
+    backlog.write_text(SPANS_DAYS_STORY)
+    reasons = verdict(run(backlog, "US-D-01", "--skip-score"))["reasons"]
+    assert [r for r in reasons if r.startswith("ac-spans-days")] == [
+        "ac-spans-days:AC-02", "ac-spans-days:AC-03"]
