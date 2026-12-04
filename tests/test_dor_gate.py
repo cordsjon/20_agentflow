@@ -258,6 +258,10 @@ SPANS_DAYS_STORY = (
     "- [ ] AC-03: Measured over the first 6 full days after the commit, on the 7th day.\n"
     "> - [ ] AC-04: archived history line: measured 5 days after landing.\n"
     "- [ ] AC-05: The next scheduled run shows the new scheduleTime.\n"
+    "- [ ] AC-06: A test injecting two consecutive failures in one request yields one error frame.\n"
+    "- [ ] AC-07: The check asks for the last success; the notifiers stayed silent for 10 days.\n"
+    "- [ ] AC-08: A transitional entry carries an `expires` date no more than 90 days after it is added.\n"
+    "- [ ] AC-09: Two consecutive nightly reports carry the line parity n/n.\n"
     "\n**Priority:** P3 · **State:** Ready\n")
 
 
@@ -267,4 +271,4 @@ def test_ac_whose_proof_waits_on_the_calendar_fails(tmp_path):
     backlog.write_text(SPANS_DAYS_STORY)
     reasons = verdict(run(backlog, "US-D-01", "--skip-score"))["reasons"]
     assert [r for r in reasons if r.startswith("ac-spans-days")] == [
-        "ac-spans-days:AC-02", "ac-spans-days:AC-03"]
+        "ac-spans-days:AC-02", "ac-spans-days:AC-03", "ac-spans-days:AC-09"]

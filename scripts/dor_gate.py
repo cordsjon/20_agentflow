@@ -77,11 +77,23 @@ AC_RE = re.compile(r"^\s*- (?:\[[ x]\] )?(?:\*\*)?AC-\d+", re.IGNORECASE)
 # "the next scheduled run" do not match. A watch over days belongs in an alert, not an AC.
 _N = r"(?:\d+|two|three|four|five|six|seven|several|many)"
 AC_SPANS_DAYS_RE = re.compile(
-    rf"\b{_N}\s+consecutive\b|\bconsecutive\s+(?:scheduled|daily|nightly|weekly)\b"
+    rf"\b{_N}\s+consecutive\s+(?:\w+\s+)?(?:runs?|nights?|days?|weeks?|reports?)\b"
+    rf"|\bconsecutive\s+(?:scheduled|daily|nightly|weekly)\b"
     rf"|\bover\s+the\s+(?:first|next|last)\s+{_N}\s+(?:full\s+)?(?:days|weeks)\b"
     rf"|\bon\s+the\s+\d+(?:st|nd|rd|th)\s+day\b|\bday\s+\d+\s+after\b"
     rf"|\b{_N}\s+(?:full\s+)?(?:days|weeks)\s+after\b|\bfor\s+{_N}\s+(?:full\s+)?(?:days|weeks)\b",
     re.IGNORECASE)
+# A span right after a bound ("expires no more than 90 days after") specifies the code, and
+# one right after a past-tense verb ("stayed silent for 10 days") reports history: neither
+# is a proof that waits. Backlog sweep 2026-12-04: 3 of 5 hits were these.
+_SPAN_EXEMPT_BEFORE_RE = re.compile(
+    r"\b(?:no\s+more\s+than|at\s+most|less\s+than"
+    r"|stayed|was|were|went|had\s+been)\b[\w\s-]{0,16}$", re.IGNORECASE)
+
+
+def _spans_days(line):
+    return any(not _SPAN_EXEMPT_BEFORE_RE.search(line[:m.start()])
+               for m in AC_SPANS_DAYS_RE.finditer(line))
 REVIEW_MARKERS = ("\n## Duo review", "\n## Codex review")
 THRESHOLD = 7.0
 LITE_LINES = {  # reason-suffix -> phrase that must appear (case-insensitive)
@@ -243,7 +255,7 @@ def _check_normal(entry: Entry, backlog: Path, res: Result, skip_score: bool, pa
             if not any(s < a < bounds[k + 1] for a in ac_idx):
                 res.reasons.append(f"us-without-ac:{k + 1}")
     for ln in entry.body.splitlines():
-        if AC_RE.match(ln) and AC_SPANS_DAYS_RE.search(ln):
+        if AC_RE.match(ln) and _spans_days(ln):
             ac_id = re.search(r"AC-\d+", ln, re.IGNORECASE).group(0)
             res.reasons.append(f"ac-spans-days:{ac_id}")
 
