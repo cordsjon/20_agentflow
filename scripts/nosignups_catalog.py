@@ -17,6 +17,7 @@ import sqlite3
 import tempfile
 import urllib.error
 import urllib.request
+from html.parser import HTMLParser
 from pathlib import Path
 
 log = logging.getLogger("nosignups-catalog")
@@ -24,6 +25,7 @@ log = logging.getLogger("nosignups-catalog")
 # --- Constants (single source of truth; all paths overridable as params) ----
 RAW_URL = "https://raw.githubusercontent.com/BraveOPotato/FckSignups/refs/heads/main/tools.json"
 PUBLIC_APIS_URL = "https://raw.githubusercontent.com/public-apis/public-apis/master/README.md"
+RSS_UNIVERSE_URL = "https://toolbox.rss.here.now/"
 STATE_DIR = Path.home() / ".local/state/nosignups-catalog"
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"           # 20_agentflow/data
 QMD_DIR = DATA_DIR / "tool-directories"
@@ -154,6 +156,105 @@ def normalize_public_apis(payload: str, source: str) -> list[dict]:
     return records
 
 
+# --- rss-universe (HTML-card-sourced) --------------------------------------
+# toolbox.rss.here.now ships no machine-readable list (its /feed.xml is a
+# changelog of names only), so the page is the source of truth. Each tool is
+# an <article class="card">; its category is the enclosing <h2 class="serif">.
+# "What's new" links are <a class="wn-card">, outside any card, so they never
+# become records.
+
+class _RssUniverseParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.cards: list[dict] = []
+        self.section = ""
+        self._card = None
+        self._buf = None          # text sink for the element being read
+        self._field = None        # "section" | "name" | "chip" | "desc"
+        self._in_h3 = False
+
+    def handle_starttag(self, tag, attrs):
+        cls = (dict(attrs).get("class") or "").split()
+        if tag == "h2" and "serif" in cls:
+            self._field, self._buf = "section", []
+        elif tag == "article" and "card" in cls:
+            self._card = {"name": "", "url": "", "chips": [], "desc": None}
+        elif self._card is None:
+            return
+        elif tag == "h3":
+            self._in_h3 = True
+        elif tag == "a" and self._in_h3 and not self._card["url"]:
+            self._card["url"] = dict(attrs).get("href") or ""
+            self._field, self._buf = "name", []
+        elif tag == "span" and "chip" in cls:
+            self._field, self._buf = "chip", []
+        elif tag == "p" and self._card["desc"] is None:
+            self._field, self._buf = "desc", []
+
+    def handle_data(self, data):
+        if self._buf is not None:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag):
+        ends = {"section": "h2", "name": "a", "chip": "span", "desc": "p"}
+        if self._field and tag == ends[self._field]:
+            text = " ".join("".join(self._buf).split())
+            if self._field == "section":
+                self.section = text
+            elif self._field == "name":
+                self._card["name"] = text
+            elif self._field == "chip":
+                self._card["chips"].append(text)
+            else:
+                self._card["desc"] = text
+            self._field, self._buf = None, None
+        elif tag == "h3":
+            self._in_h3 = False
+        elif tag == "article" and self._card is not None:
+            self._card["category"] = self.section
+            self.cards.append(self._card)
+            self._card = None
+
+
+def normalize_rss_universe(payload: str, source: str) -> list[dict]:
+    """Raw page HTML -> normalized records, one per tool.
+
+    A tool listed in several sections keeps its first section as category;
+    each further section is kept as an `also:<section>` tag.
+    """
+    parser = _RssUniverseParser()
+    parser.feed(payload)
+    by_tid: dict[str, dict] = {}
+    for card in parser.cards:
+        name, url = card["name"], card["url"]
+        tid = _pa_slug(name)
+        if not name or not url.startswith(("http://", "https://")) \
+                or not TOOLID_RE.match(tid):
+            log.warning("%s: skipped card %r", source, name[:80])
+            continue
+        if tid in by_tid:
+            tag = f"also:{card['category']}"
+            rec = by_tid[tid]
+            if card["category"] != rec["category"] and tag not in rec["tags"]:
+                rec["tags"].append(tag)
+            continue
+        by_tid[tid] = {
+            "uid": f"{source}:{tid}",
+            "source": source,
+            "name": name,
+            "description": card["desc"] or "",
+            "url": url,
+            "category": card["category"],
+            "tags": list(card["chips"]),
+            "github": url if url.startswith("https://github.com/") else None,
+            "license": None,
+            "stars": 0,
+            "featured": False,
+            "kind": "browser-only",   # classify() overwrites
+        }
+    return list(by_tid.values())
+
+
 # ---------------------------------------------------------------------------
 # Task 3: classify
 # ---------------------------------------------------------------------------
@@ -247,6 +348,25 @@ def fetch(url: str, state: dict, urlopen=None):
 def write_json_artifact(records: list[dict], path: Path) -> None:
     """Write the normalized records as a JSON array atomically."""
     _atomic_write_text(Path(path), json.dumps(records, indent=1))
+
+
+def merge_json_artifact(records: list[dict], path: Path, source: str) -> None:
+    """Replace one source's records in the shared artifact, keep the others.
+
+    Each source used to write the artifact with only its own records, so the
+    last source synced won (2026-12-06: public-apis only, nosignups' 271 gone).
+    """
+    path = Path(path)
+    others: list[dict] = []
+    if path.exists():
+        try:
+            existing = json.loads(path.read_text())
+        except json.JSONDecodeError:
+            log.warning("artifact %s unreadable; rewriting from this run", path)
+            existing = []
+        if isinstance(existing, list):
+            others = [r for r in existing if r.get("source") != source]
+    write_json_artifact(others + records, path)
 
 
 # ---------------------------------------------------------------------------
@@ -432,12 +552,14 @@ def _decode_text(body: bytes) -> str:
 
 
 # "decode" turns raw bytes into whatever the source's normalize() expects:
-# JSON for nosignups, plain markdown text for public-apis.
+# JSON for nosignups, plain text for public-apis (markdown) and rss-universe (HTML).
 SOURCES = [
     {"name": "nosignups", "url": RAW_URL,
      "normalize": normalize_nosignups, "decode": _decode_json},
     {"name": "public-apis", "url": PUBLIC_APIS_URL,
      "normalize": normalize_public_apis, "decode": _decode_text},
+    {"name": "rss-universe", "url": RSS_UNIVERSE_URL,
+     "normalize": normalize_rss_universe, "decode": _decode_text},
 ]
 
 
@@ -487,7 +609,7 @@ def sync_source(source_cfg, *, state_dir, qmd_dir, artifact_path, db_path,
         return changelog
 
     # Write all sinks idempotently.
-    write_json_artifact(records, artifact_path)
+    merge_json_artifact(records, artifact_path, name)
     write_qmd(records, qmd_dir)
     upsert_registry(records, db_path)
 

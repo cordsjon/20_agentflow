@@ -511,3 +511,86 @@ def test_public_apis_skips_row_with_unexpected_auth():
         "| [Bogus](https://bogus.example) | x | SomethingElse | Yes | No |\n")
     assert "Bogus" not in {r["name"] for r in
                            nc.normalize_public_apis(bad, source="public-apis")}
+
+
+# ---------------------------------------------------------------------------
+# rss-universe (toolbox.rss.here.now, HTML-card-sourced) normalizer
+# ---------------------------------------------------------------------------
+
+# Mirrors the live page: a "What's new" block of wn-card links (not tools),
+# then <section>s whose <h2 class="serif"> names the category and whose
+# <article class="card"> blocks are the tools. Some tools appear in two
+# sections (10 on 2026-12-06).
+RU_HTML = """<html><body>
+<section class="whatsnew"><div class="sec-head"><h2 class="serif">What's new</h2></div>
+<div class="wn-grid"><a class="wn-card" href="#fn-lede"><b>Lede</b></a></div></section>
+<section id="web"><div class="sec-head"><span class="sec-num">01</span><h2 class="serif">Web &amp; hosted readers</h2></div>
+<div class="grid">
+<article class="card"><div class="card-head"><h3><a href="https://feedly.com/" target="_blank" rel="noopener">Feedly</a></h3><div class="card-meta"><span class="chip saas">SaaS</span><span class="chip free">free tier</span></div></div><p>The biggest hosted reader &amp; more.</p><a class="url" href="https://feedly.com/">feedly.com</a></article>
+<article class="card"><div class="card-head"><h3><a href="https://readwise.io/read" target="_blank" rel="noopener">Readwise Reader</a></h3><div class="card-meta"><span class="chip paid">paid</span></div></div><p>Read-later and RSS in one app.</p><a class="url" href="https://readwise.io/read">readwise.io/read</a></article>
+</div></section>
+<section id="self"><div class="sec-head"><span class="sec-num">02</span><h2 class="serif">Self-hosted readers</h2></div>
+<div class="grid">
+<article class="card"><div class="card-head"><h3><a href="https://github.com/nkanaev/yarr" target="_blank" rel="noopener">Yarr</a></h3><div class="card-meta"><span class="chip os">open source</span></div></div><p>One binary, self-hosted, runs headless with Docker.</p><a class="url" href="https://github.com/nkanaev/yarr">github.com/nkanaev/yarr</a></article>
+</div></section>
+<section id="later"><div class="sec-head"><span class="sec-num">03</span><h2 class="serif">Read-it-later</h2></div>
+<div class="grid">
+<article class="card"><div class="card-head"><h3><a href="https://readwise.io/read" target="_blank" rel="noopener">Readwise Reader</a></h3><div class="card-meta"><span class="chip paid">paid</span></div></div><p>Same tool, second section.</p><a class="url" href="https://readwise.io/read">readwise.io/read</a></article>
+</div></section>
+</body></html>"""
+
+
+def _ru_records():
+    return nc.normalize_rss_universe(RU_HTML, source="rss-universe")
+
+
+def test_rss_universe_one_record_per_card_with_section_category():
+    by_name = {r["name"]: r for r in _ru_records()}
+    assert set(by_name) == {"Feedly", "Readwise Reader", "Yarr"}   # no wn-card "Lede"
+    assert by_name["Feedly"]["uid"] == "rss-universe:feedly"
+    assert by_name["Feedly"]["url"] == "https://feedly.com/"
+    assert by_name["Feedly"]["category"] == "Web & hosted readers"
+    assert by_name["Feedly"]["description"] == "The biggest hosted reader & more."
+
+
+def test_rss_universe_chips_become_tags():
+    by_name = {r["name"]: r for r in _ru_records()}
+    assert by_name["Feedly"]["tags"] == ["SaaS", "free tier"]
+
+
+def test_rss_universe_duplicate_tool_keeps_first_section_and_tags_the_rest():
+    readwise = [r for r in _ru_records() if r["name"] == "Readwise Reader"]
+    assert len(readwise) == 1
+    assert readwise[0]["category"] == "Web & hosted readers"
+    assert "also:Read-it-later" in readwise[0]["tags"]
+    assert readwise[0]["description"] == "Read-later and RSS in one app."
+
+
+def test_rss_universe_github_card_classifies_runnable():
+    """A GitHub-hosted self-hosted reader gets github set, so classify() can
+    route it to the cli-registry; hosted SaaS stays browser-only."""
+    by_name = {r["name"]: r for r in nc.classify_all(_ru_records())}
+    assert by_name["Yarr"]["github"] == "https://github.com/nkanaev/yarr"
+    assert by_name["Yarr"]["kind"] == "self-host"
+    assert by_name["Feedly"]["kind"] == "browser-only"
+
+
+def test_sync_artifact_keeps_other_sources_records(tmp_path):
+    """Each source rewrote tool_catalog.json with only its own records, so the
+    last source won: on 2026-12-06 the live artifact held public-apis only
+    (2581) and nosignups' 271 were gone. The artifact is the union."""
+    paths = _sync_paths(tmp_path)
+    paths["sources"] = [
+        {"name": "nosignups", "url": "http://x/1",
+         "normalize": nc.normalize_nosignups, "decode": nc._decode_json},
+        {"name": "rss-universe", "url": "http://x/2",
+         "normalize": nc.normalize_rss_universe, "decode": nc._decode_text},
+    ]
+    bodies = {"http://x/1": _payload_bytes(), "http://x/2": RU_HTML.encode()}
+
+    def _opener(req, timeout=None):
+        return _FakeResp(bodies[req.full_url], status=200)
+
+    nc.sync_all(**paths, urlopen=_opener)
+    sources = {r["source"] for r in json.loads(paths["artifact_path"].read_text())}
+    assert sources == {"nosignups", "rss-universe"}
