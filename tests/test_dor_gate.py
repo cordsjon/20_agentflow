@@ -337,6 +337,17 @@ def test_open_question_skips_faq_quoted_q_and_assumptions():
     assert [x for x in reasons if x.startswith("open-question:")] == ["open-question:9"]
 
 
+def test_open_question_skips_blockquoted_history(tmp_path):
+    """A `q:` inside a blockquote (an edit-history quote of an A-line, a comment) is archived text
+    the live story cannot clear; only the bare line counts."""
+    g = _gate()
+    cfg, _ = g.load_agent_ready_config(tmp_path / "BACKLOG.md")
+    lines = TWO_AC + ["> _Prose edited by x — reason: y_", "> > never update it  (q: who?) — Q1",
+                      "> q: a comment's question", "still open q: here"]
+    assert [x for x in g.agent_ready_reasons(lines, cfg) if x.startswith("open-question:")] == [
+        f"open-question:{len(lines)}"]
+
+
 @pytest.mark.parametrize("sid,present", [
     ("US-AR-04", True),     # no value line
     ("US-AR-05", False),    # Enabler-of an epic anchor

@@ -125,6 +125,7 @@ OUTWARD_WORDS = ("publish", "deploy", "rotate", "rotation", "rsync", "lftp", "ft
 OUTWARD_RE = re.compile(r"\b(?:" + "|".join(map(re.escape, OUTWARD_WORDS)) + r")\b", re.IGNORECASE)
 PROJECT_TAG_RE = re.compile(r"^\d{2}_[A-Za-z0-9_-]+$")
 OPEN_Q_RE = re.compile(r"\bq:")
+BLOCKQUOTE_RE = re.compile(r"^\s*>")  # archived history and comments: never live story text
 ASSUMPTION_RE = re.compile(r"^\s*- A-\d+\b")
 METRIC_RE = re.compile(r"^\*\*Metric:\*\*\s+\S+\s+from\s+\S.*\s+toward\s+\S")
 ENABLER_RE = re.compile(r"^\*\*Enabler of:\*\*\s+US-")
@@ -386,8 +387,12 @@ def agent_ready_reasons(entry_lines: list[str], cfg: dict) -> list[str]:
     for i, ln in enumerate(entry_lines):
         if ASSUMPTION_RE.match(ln):
             assumption.update(range(i, _body_end(entry_lines, i)))
+    # A blockquote line is archived history (a superseded AC block, a prose before/after
+    # quote) or a comment: the live story cannot be edited to clear a `q:` quoted there
+    # (US-PLANE-07, 2026-12-07: an A-line's `(q:` echoed in its own edit-history quote).
     reasons += [f"open-question:{i + 1}" for i, ln in enumerate(entry_lines)
-                if i not in assumption and OPEN_Q_RE.search(CODE_SPAN_RE.sub("", ln))]
+                if i not in assumption and not BLOCKQUOTE_RE.match(ln)
+                and OPEN_Q_RE.search(CODE_SPAN_RE.sub("", ln))]
     if len(ac_idx) >= 2:
         reasons += [f"outward-step:{_ac_id(entry_lines[i])}" for i in ac_idx if OUTWARD_RE.search(entry_lines[i])]
     if not any(METRIC_RE.match(ln) or ENABLER_RE.match(ln) for ln in entry_lines):
