@@ -497,3 +497,136 @@ def test_gate_runs_without_site_packages():
     r = subprocess.run([sys.executable, "-I", "-S", str(GATE), str(FIX / "backlog_agent_ready_pass.md"),
                         "US-AR-02", "--skip-score", "--json"], capture_output=True, text=True, cwd=ROOT)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+# --- US-GOV-DORQNORM-01: ledger ids (Q/R/KP-) are normalised out of the score digest --------
+
+LEDGER_STORY = ENTRY_STORY.replace(
+    "- [ ] AC-01: checkable\n",
+    "- [ ] AC-01: checkable per Q2910, R12 and KP-707b; see Q10-Q12 and US-X-Q2 and AQ5 LEDGER\n")
+SPEC_STORY = ("# BACKLOG\n\n## Ready\n\n### US-S-01: Spec-scored story `[operator]` [3d]\n"
+              "**As a** user, **I want** x per Q2910, **so that** y. Spec: [spec](spec.md)\n"
+              "- [ ] AC-01: checkable\n"
+              "spec-panel: 7.5 (2026-09-27, body:000000000000)\n\n**Priority:** P2 · **State:** Ready\n")
+SPEC_TEXT = "# Spec\n\nDecided in Q2910 (range Q10-Q12). Pattern KP-707b.\n"
+
+
+def _scored(tmp_path: Path, text: str, sid: str = "US-E-01") -> Path:
+    """BACKLOG.md holding `text` with the placeholder score digest set to the current digest."""
+    g = _gate()
+    backlog = tmp_path / "BACKLOG.md"
+    backlog.write_text(text)
+    entry, _ = g.find_entry(backlog, sid)
+    backlog.write_text(text.replace("000000000000", g.score_digest(entry, backlog)))
+    assert run(backlog, sid).returncode == 0, run(backlog, sid).stdout
+    return backlog
+
+
+def _edit(path: Path, old: str, new: str) -> None:
+    text = path.read_text()
+    assert old in text, old
+    path.write_text(text.replace(old, new))
+
+
+def test_ledger_id_renumber_in_entry_keeps_score(tmp_path):
+    b = _scored(tmp_path, LEDGER_STORY)
+    _edit(b, "Q2910", "Q2917")
+    assert run(b, "US-E-01").returncode == 0
+
+
+def test_ledger_id_renumber_r_and_kp_keeps_score(tmp_path):
+    b = _scored(tmp_path, LEDGER_STORY)
+    _edit(b, "R12 and", "R31 and")
+    _edit(b, "KP-707b", "KP-712")
+    assert run(b, "US-E-01").returncode == 0
+
+
+def test_ledger_id_renumber_in_spec_keeps_score(tmp_path):
+    (tmp_path / "spec.md").write_text(SPEC_TEXT)
+    b = _scored(tmp_path, SPEC_STORY, "US-S-01")
+    _edit(tmp_path / "spec.md", "Q2910", "Q2917")
+    assert run(b, "US-S-01").returncode == 0
+
+
+def test_ledger_id_renumber_in_entry_of_spec_linked_story_keeps_score_and_agent_ready(tmp_path):
+    g = _gate()
+    (tmp_path / "spec.md").write_text(SPEC_TEXT)
+    b = _scored(tmp_path, SPEC_STORY, "US-S-01")
+    before = g.agent_ready_digest(g.find_entry(b, "US-S-01")[0].lines, b)
+    _edit(b, "x per Q2910", "x per Q2917")
+    assert run(b, "US-S-01").returncode == 0
+    assert g.agent_ready_digest(g.find_entry(b, "US-S-01")[0].lines, b) == before
+
+
+@pytest.mark.parametrize("sep", ["-", "\N{EN DASH}", "..", "/"])
+@pytest.mark.parametrize("old,new", [("Q10{s}Q12", "Q20{s}Q22"), ("Q10{s}Q12", "Q10{s}Q14")])
+def test_ledger_id_range_both_endpoints(tmp_path, sep, old, new):
+    old, new = old.format(s=sep), new.format(s=sep)
+    b = _scored(tmp_path, LEDGER_STORY.replace("Q10-Q12", old))
+    _edit(b, old, new)
+    assert run(b, "US-E-01").returncode == 0
+
+
+def test_ledger_id_cited_swap_keeps_score_by_decision(tmp_path):
+    """Accepted cost (Q2960 in 00_Governance): swapping one cited id for another is not a content change."""
+    b = _scored(tmp_path, LEDGER_STORY)
+    _edit(b, "Q2910", "Q2911")
+    assert run(b, "US-E-01").returncode == 0
+
+
+def test_ledger_id_other_word_change_still_stale(tmp_path):
+    b = _scored(tmp_path, LEDGER_STORY)
+    _edit(b, "checkable per", "checkable twice per")
+    assert "stale-score" in verdict(run(b, "US-E-01"))["reasons"]
+
+
+@pytest.mark.parametrize("old,new", [("US-X-Q2", "US-X-Q3"), ("AQ5", "AQ6"), ("KP-707b", "KP-707bc")])
+def test_ledger_id_embedded_tokens_not_normalised(tmp_path, old, new):
+    b = _scored(tmp_path, LEDGER_STORY)
+    _edit(b, old, new)
+    assert "stale-score" in verdict(run(b, "US-E-01"))["reasons"]
+
+
+def test_ledger_id_literal_ledger_text_left_as_is(tmp_path):
+    g = _gate()
+    assert g.normalise_ledger_ids("LEDGER and \x00LEDGER\x00") == "LEDGER and \x00LEDGER\x00"
+    b = _scored(tmp_path, LEDGER_STORY)
+    _edit(b, "Q2910,", "LEDGER,")
+    assert "stale-score" in verdict(run(b, "US-E-01"))["reasons"], "the word LEDGER is not a ledger id"
+
+
+def test_ledger_id_legacy_digest_differs_on_renumber(tmp_path):
+    """Positive control: the old hash does see the renumber; only the normalised one ignores it."""
+    g = _gate()
+    lines = LEDGER_STORY.splitlines()[4:]
+    renumbered = [ln.replace("Q2910", "Q2917") for ln in lines]
+    assert g.entry_digest(lines) == g.entry_digest(renumbered)
+    assert g.entry_digest(lines, legacy=True) != g.entry_digest(renumbered, legacy=True)
+    assert g.body_digest(SPEC_TEXT) == g.body_digest(SPEC_TEXT.replace("Q2910", "Q2917"))
+    assert g.body_digest(SPEC_TEXT, legacy=True) != g.body_digest(SPEC_TEXT.replace("Q2910", "Q2917"), legacy=True)
+
+
+def test_ledger_id_no_score_line_keeps_no_score(tmp_path):
+    b = tmp_path / "BACKLOG.md"
+    b.write_text(LEDGER_STORY.replace("spec-panel: 7.5 (2026-09-27, body:000000000000)\n", ""))
+    assert "no-score" in verdict(run(b, "US-E-01"))["reasons"]
+
+
+def test_ledger_id_missing_spec_keeps_spec_missing(tmp_path):
+    b = tmp_path / "BACKLOG.md"
+    b.write_text(SPEC_STORY)
+    assert "spec-missing:spec.md" in verdict(run(b, "US-S-01"))["reasons"]
+
+
+def test_legacy_digest_score_still_passes(tmp_path):
+    """A score line written before the normalisation carries the legacy hash; the gate accepts it."""
+    g = _gate()
+    b = tmp_path / "BACKLOG.md"
+    b.write_text(LEDGER_STORY)
+    entry, _ = g.find_entry(b, "US-E-01")
+    normalised, legacy = g.score_digests(entry, b)
+    assert normalised != legacy and normalised == g.score_digest(entry, b)
+    b.write_text(LEDGER_STORY.replace("000000000000", legacy))
+    assert run(b, "US-E-01").returncode == 0
+    _edit(b, "Q2910", "Q2917")
+    assert "stale-score" in verdict(run(b, "US-E-01"))["reasons"], "a legacy score is legacy: no renumber grace"

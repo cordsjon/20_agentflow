@@ -36,6 +36,10 @@ An entry with no spec link is scored on its own text instead: the digest is SHA-
 the entry's lines minus score lines and the `**State:**` line (a state flip is not a
 content change), the title's trailing age counter (`[16d]`) dropped, trailing
 whitespace dropped.
+Both digests hash the text with every ledger id (Q<n>, R<n>, KP-<n>[a-z], and both ends of an
+id range) replaced by one placeholder, so git-land's ledger renumber is not a content change
+(US-GOV-DORQNORM-01). A score line written before that carries the legacy hash (no
+normalisation); the gate accepts a body: equal to either, writers emit the normalised one.
 When the entry body has no user story but links a spec, US/AC are counted in the spec
 (a multi-story spec's per-story coverage is what the panel score attests).
 
@@ -209,12 +213,39 @@ def _track(entry: Entry, override: str | None, policy_track: str | None) -> str:
     return policy_track or "normal"
 
 
-def body_digest(spec_text: str) -> str:
+# Ledger ids that git-land renumbers on land: Q<n> (DECISIONS.md), R<n> (RESEARCH.md),
+# KP-<n>[a-z] (KNOWN_PATTERNS.md). Boundaries duplicated from 00_Governance
+# scripts/ledger_renumber.py:47-48 (_BEFORE/_AFTER), which this vendored file cannot import;
+# 00_Governance tests/test_dor_ledger_token_parity.py keeps the two in step.
+LEDGER_ID_BEFORE = r"(?<![A-Za-z0-9-])"
+LEDGER_ID_AFTER = r"(?![0-9A-Za-z])"
+LEDGER_ID = r"(?:Q\d+|R\d+|KP-\d+[a-z]?)"
+LEDGER_ID_RE = re.compile(LEDGER_ID_BEFORE + LEDGER_ID + LEDGER_ID_AFTER)
+# A range (`Q10-Q12`, `Q10–Q12`, `Q1..Q5`, `Q1/Q2`): its second end follows a separator, which the
+# single-id boundary refuses (so `US-X-Q2` stays text); a whole run of ids is matched instead.
+_LEDGER_RUN_RE = re.compile(LEDGER_ID_BEFORE + LEDGER_ID
+                            + r"(?:(?:-|\N{EN DASH}|\.\.|/)" + LEDGER_ID + ")*" + LEDGER_ID_AFTER)
+_LEDGER_ID_BARE_RE = re.compile(LEDGER_ID)
+LEDGER_PLACEHOLDER = "\x00LEDGER\x00"   # NUL-delimited: no document text equals it
+
+
+def normalise_ledger_ids(text: str) -> str:
+    """Every ledger id (and both ends of an id range) replaced by LEDGER_PLACEHOLDER."""
+    return _LEDGER_RUN_RE.sub(lambda m: _LEDGER_ID_BARE_RE.sub(LEDGER_PLACEHOLDER, m.group(0)), text)
+
+
+def _hash(text: str, legacy: bool) -> str:
+    if not legacy:
+        text = normalise_ledger_ids(text)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def body_digest(spec_text: str, *, legacy: bool = False) -> str:
     for m in REVIEW_MARKERS:
         if m in spec_text:
             spec_text = spec_text.split(m)[0]
             break
-    return hashlib.sha256(spec_text.encode("utf-8")).hexdigest()[:12]
+    return _hash(spec_text, legacy)
 
 
 STATE_LINE_RE = re.compile(r"\*\*State:\*\*")
@@ -223,12 +254,12 @@ STATE_LINE_RE = re.compile(r"\*\*State:\*\*")
 AGE_COUNTER_RE = re.compile(r"\s*\[\d+d\]\s*$")
 
 
-def entry_digest(lines: list[str]) -> str:
+def entry_digest(lines: list[str], *, legacy: bool = False) -> str:
     lines = [AGE_COUNTER_RE.sub("", lines[0])] + lines[1:] if lines else lines
     kept = [ln.rstrip() for ln in lines if not (SCORE_RE.search(ln) or STATE_LINE_RE.search(ln))]
     while kept and not kept[-1]:
         kept.pop()
-    return hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()[:12]
+    return _hash("\n".join(kept), legacy)
 
 
 def _spec_link(text: str) -> re.Match | None:
@@ -240,12 +271,17 @@ def spec_path(entry: Entry, backlog: Path) -> Path | None:
     return (backlog.parent / link.group(1)).resolve() if link else None
 
 
-def score_digest(entry: Entry, backlog: Path) -> str:
-    """What a score line's body: field must equal — the linked spec, else the entry itself."""
+def score_digest(entry: Entry, backlog: Path, *, legacy: bool = False) -> str:
+    """What a score line's body: field is written as — the linked spec, else the entry itself."""
     spec = spec_path(entry, backlog)
     if spec is not None and spec.exists():
-        return body_digest(spec.read_text(encoding="utf-8"))
-    return entry_digest(entry.lines)
+        return body_digest(spec.read_text(encoding="utf-8"), legacy=legacy)
+    return entry_digest(entry.lines, legacy=legacy)
+
+
+def score_digests(entry: Entry, backlog: Path) -> tuple[str, str]:
+    """(normalised, legacy): a score line's body: passes when it equals either."""
+    return score_digest(entry, backlog), score_digest(entry, backlog, legacy=True)
 
 
 def find_entry(backlog: Path, selector: str) -> tuple[Entry | None, str | None]:
@@ -293,8 +329,10 @@ def _check_normal(entry: Entry, backlog: Path, res: Result, skip_score: bool, pa
 
     if skip_score or not panels:
         return
-    digest = body_digest(spec.read_text(encoding="utf-8")) if spec else entry_digest(entry.lines)
-    found = {m.group("panel"): m for m in PANEL_SCORE_RE.finditer(entry.body)}
+    text = spec.read_text(encoding="utf-8") if spec else None
+    digests = ((body_digest(text), body_digest(text, legacy=True)) if spec
+               else (entry_digest(entry.lines), entry_digest(entry.lines, legacy=True)))
+    found ={m.group("panel"): m for m in PANEL_SCORE_RE.finditer(entry.body)}
     for panel in panels:
         m = found.get(panel)
         tag = "" if panel == "spec-panel" else f":{panel}"   # spec-panel reasons keep their old spelling
@@ -304,7 +342,7 @@ def _check_normal(entry: Entry, backlog: Path, res: Result, skip_score: bool, pa
         score = float(m.group("score"))
         if score < THRESHOLD:
             res.reasons.append(f"score-below-{THRESHOLD}{tag}:{score}")
-        if digest != m.group("digest"):
+        if m.group("digest") not in digests:
             res.reasons.append(f"stale-score{tag}")
 
 
@@ -500,9 +538,10 @@ def load_agent_ready_config(backlog: Path) -> tuple[dict | None, str]:
         return None, str(path)
 
 
-def agent_ready_digest(entry_lines: list[str], backlog: Path) -> str:
-    """Changes whenever the agent-ready verdict may change: the entry text (no State line), the
-    Effort value, the tags and plane.yaml's bytes (`defaults` absent, `unreadable`). Never raises."""
+def agent_ready_digest(entry_lines: list[str], backlog: Path, *, legacy: bool = False) -> str:
+    """Changes whenever the agent-ready verdict may change: the entry text (no State line, ledger
+    ids normalised unless legacy), the Effort value, the tags and plane.yaml's bytes (`defaults`
+    absent, `unreadable`). Never raises."""
     try:
         conf = b"file:" + plane_yaml_path(backlog).read_bytes()
     except (FileNotFoundError, NotADirectoryError):
@@ -510,7 +549,7 @@ def agent_ready_digest(entry_lines: list[str], backlog: Path) -> str:
     except OSError:
         conf = b"unreadable"
     h = hashlib.sha256()
-    for part in (entry_digest(entry_lines), effort_value(entry_lines) or "", ",".join(story_tags(entry_lines))):
+    for part in (entry_digest(entry_lines, legacy=legacy), effort_value(entry_lines) or "", ",".join(story_tags(entry_lines))):
         h.update(part.encode("utf-8") + b"\0")
     h.update(conf)
     return h.hexdigest()[:12]
