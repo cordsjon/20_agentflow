@@ -204,11 +204,19 @@ also shows the block was never run (Process step 2).
    `git commit -F <msgfile> -- <explicit path>` (bare `git commit` is blocked by
    the governance guard; `-F -` with a heredoc does NOT work in the
    explicit-paths form — write the message to a file).
-7. **Put the resume prompt on the clipboard** (no trailing newline, so pasting
-   does not submit it):
+7. **Put the resume prompt on the clipboard, and in a VS Code session open a
+   new Claude tab with it filled in** (no trailing newline / not sent, so the
+   operator reviews it and presses Enter):
    ```bash
-   command -v pbcopy >/dev/null && printf 'run %s' "<absolute path>" | pbcopy
+   PROMPT="run <absolute path>"
+   command -v pbcopy >/dev/null && printf '%s' "$PROMPT" | pbcopy
+   # Only an interactive VS Code session opens a tab; headless runs (claude -p, dagu) never do.
+   [ "${CLAUDE_CODE_ENTRYPOINT:-}" = "claude-vscode" ] && command -v open >/dev/null && \
+     open "vscode://anthropic.claude-code/open?prompt=$(python3 -I -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$PROMPT")"
    ```
+   The extension's URI handler pre-fills the prompt and never submits it (RESEARCH
+   R119 in 00_Governance). The first time, VS Code asks "Allow 'Claude Code for VS
+   Code' extension to open this URI?" — the operator ticks "Do not ask me again".
 8. **End your final message with the closing sentence** — see Key rules.
 
 ## Optional inputs — read only if present
