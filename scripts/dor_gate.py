@@ -73,9 +73,15 @@ HEADING_RE = re.compile(r"^(#{2,4}) (.*)$")
 LIST_TITLE_RE = re.compile(r"^- (?:~~)?\*\*(.+?)\*\*")
 TOP_ITEM_RE = re.compile(r"^(?:- |\d+\. )")
 TAG_RE = re.compile(r"`\[([^\]]+)\]`")
+# Anchored to the start of a line (all 196 live score lines started at column 0, measured
+# 2026-12-11), so score-shaped text inside an AC, a quote or a footer is never read as a
+# score line — and, since entry_digest keys on this same pattern, such text is hashed like
+# any other body line. The optional `, inherited:<id>` token marks the line as the child's
+# snapshot of its original's recorded verdict (US-PLANE-RECUT-PANEL-INHERIT-01 AC-01).
 PANEL_SCORE_RE = re.compile(
-    r"(?P<panel>[a-z][a-z0-9]*(?:-[a-z0-9]+)*-panel): (?P<score>\d+(?:\.\d+)?) "
-    r"\((?P<date>\d{4}-\d{2}-\d{2}), body:(?P<digest>[0-9a-f]{12})\)")
+    r"^(?P<panel>[a-z][a-z0-9]*(?:-[a-z0-9]+)*-panel): (?P<score>\d+(?:\.\d+)?) "
+    rf"\((?P<date>\d{{4}}-\d{{2}}-\d{{2}}), body:(?P<digest>[0-9a-f]{{12}})"
+    rf"(?:, inherited:(?P<inherited>{ID_PAT}))?\)", re.M)
 SCORE_RE = PANEL_SCORE_RE  # kept name: backlog_dor_pipeline / dor_score_write use .search() only
 LINK_RE = re.compile(r"\]\(([^)\s]+\.md)\)")
 # An AC that quotes a line shape (`- [title](file.md) — hook`) is not a spec link: matched
@@ -288,6 +294,19 @@ def find_entry(backlog: Path, selector: str) -> tuple[Entry | None, str | None]:
     return _select(_entries(backlog.read_text(encoding="utf-8").splitlines()), selector)
 
 
+def origin_tie(entry: Entry, original_id: str) -> bool:
+    """True when `entry` is a re-cut child of `original_id`: its first non-blank line after
+    the heading is exactly `> Origin: <original_id> re-cut, proposal <N>`, the id compared
+    whole. Any other line — a later `> Origin:`, a comment-quoted copy — never counts
+    (US-PLANE-RECUT-PANEL-INHERIT-01 AC-01)."""
+    for ln in entry.lines[1:]:
+        if not ln.strip():
+            continue
+        return re.fullmatch(
+            rf"> Origin: {re.escape(original_id)} re-cut, proposal \d+", ln) is not None
+    return False
+
+
 def _count_us_ac(text: str) -> dict:
     lines = text.splitlines()
     # A story is marked by its id line; "As a … I want" counts only where no id line
@@ -333,6 +352,7 @@ def _check_normal(entry: Entry, backlog: Path, res: Result, skip_score: bool, pa
     digests = ((body_digest(text), body_digest(text, legacy=True)) if spec
                else (entry_digest(entry.lines), entry_digest(entry.lines, legacy=True)))
     found ={m.group("panel"): m for m in PANEL_SCORE_RE.finditer(entry.body)}
+    own_id = next((i.group(0) for i in ID_RE.finditer(entry.title)), None)
     for panel in panels:
         m = found.get(panel)
         tag = "" if panel == "spec-panel" else f":{panel}"   # spec-panel reasons keep their old spelling
@@ -342,7 +362,14 @@ def _check_normal(entry: Entry, backlog: Path, res: Result, skip_score: bool, pa
         score = float(m.group("score"))
         if score < THRESHOLD:
             res.reasons.append(f"score-below-{THRESHOLD}{tag}:{score}")
-        if m.group("digest") not in digests:
+        if m.group("inherited"):
+            # The child's snapshot of its original's recorded verdict: Origin tie and the
+            # threshold above only — neither the original nor any body digest is consulted,
+            # and the line is not validated transitively (PANEL-INHERIT-01 AC-01).
+            inherited = m.group("inherited")
+            if inherited == own_id or not origin_tie(entry, inherited):
+                res.reasons.append("stale-score:inherited")
+        elif m.group("digest") not in digests:
             res.reasons.append(f"stale-score{tag}")
 
 

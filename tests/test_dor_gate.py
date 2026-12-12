@@ -630,3 +630,105 @@ def test_legacy_digest_score_still_passes(tmp_path):
     assert run(b, "US-E-01").returncode == 0
     _edit(b, "Q2910", "Q2917")
     assert "stale-score" in verdict(run(b, "US-E-01"))["reasons"], "a legacy score is legacy: no renumber grace"
+
+
+# ── US-PLANE-RECUT-PANEL-INHERIT-01 AC-01: inherited score lines ───────────────
+
+INHERIT_CHILD = (
+    "# BACKLOG\n\n## Ready\n\n"
+    "### US-IN-02: Child story carved from a re-cut `[operator]`\n"
+    "> Origin: US-IN-01 re-cut, proposal 7\n\n"
+    "**As a** user, **I want** the child story, **so that** the inherit cases run.\n"
+    "- [ ] AC-01: checkable\n\n"
+    "spec-panel: 7.9 (2026-12-11, body:abcdefabcdef, inherited:US-IN-01)\n\n"
+    "**State:** Ready\n")
+
+
+def test_inherited_line_valid_passes(tmp_path):
+    b = tmp_path / "BACKLOG.md"
+    b.write_text(INHERIT_CHILD)  # digest abcdefabcdef is nobody's: snapshot, never consulted
+    r = run(b, "US-IN-02")
+    assert r.returncode == 0 and verdict(r)["reasons"] == [], r.stdout
+
+
+def test_inherited_origin_mismatch_is_stale(tmp_path):
+    b = tmp_path / "BACKLOG.md"
+    b.write_text(INHERIT_CHILD.replace("> Origin: US-IN-01 re-cut", "> Origin: US-IN-03 re-cut"))
+    assert "stale-score:inherited" in verdict(run(b, "US-IN-02"))["reasons"]
+
+
+def test_inherited_without_origin_line_quoted_copy_never_counts(tmp_path):
+    """A child with no Origin line whose comment quotes a re-cut Origin stays stale: only the
+    first non-blank line after the heading is the tie."""
+    b = tmp_path / "BACKLOG.md"
+    body = INHERIT_CHILD.replace("> Origin: US-IN-01 re-cut, proposal 7\n\n", "")
+    body = body.replace("**State:** Ready\n",
+                        "> comment 2026-12-11:\n> > Origin: US-IN-01 re-cut, proposal 7\n\n"
+                        "**State:** Ready\n")
+    b.write_text(body)
+    assert "stale-score:inherited" in verdict(run(b, "US-IN-02"))["reasons"]
+
+
+def test_inherited_prefix_id_is_stale(tmp_path):
+    """The id is compared whole: a tie to US-IN-012 does not validate a token US-IN-01."""
+    b = tmp_path / "BACKLOG.md"
+    b.write_text(INHERIT_CHILD.replace("> Origin: US-IN-01 re-cut", "> Origin: US-IN-012 re-cut"))
+    assert "stale-score:inherited" in verdict(run(b, "US-IN-02"))["reasons"]
+
+
+def test_inherited_self_reference_is_stale(tmp_path):
+    b = tmp_path / "BACKLOG.md"
+    b.write_text(INHERIT_CHILD
+                 .replace("> Origin: US-IN-01 re-cut", "> Origin: US-IN-02 re-cut")
+                 .replace("inherited:US-IN-01", "inherited:US-IN-02"))
+    assert "stale-score:inherited" in verdict(run(b, "US-IN-02"))["reasons"]
+
+
+def test_inherited_below_threshold_fails_on_score(tmp_path):
+    b = tmp_path / "BACKLOG.md"
+    b.write_text(INHERIT_CHILD.replace("spec-panel: 7.9", "spec-panel: 6.5"))
+    reasons = verdict(run(b, "US-IN-02"))["reasons"]
+    assert "score-below-7.0:6.5" in reasons and "stale-score:inherited" not in reasons
+
+
+def test_line_without_inherited_token_validates_as_before(tmp_path):
+    g = _gate()
+    b = tmp_path / "BACKLOG.md"
+    plain = INHERIT_CHILD.replace(", inherited:US-IN-01", "")
+    b.write_text(plain)
+    assert "stale-score" in verdict(run(b, "US-IN-02"))["reasons"]  # wrong digest, no token: old rule
+    entry, _ = g.find_entry(b, "US-IN-02")
+    b.write_text(plain.replace("abcdefabcdef", g.score_digest(entry, b)))
+    assert run(b, "US-IN-02").returncode == 0
+
+
+def test_score_shaped_ac_text_with_inherited_token_is_not_a_score(tmp_path):
+    """Score-shaped text inside an AC is body text: not read as a score line (the regex is
+    line-anchored), so the story reads no-score, never stale-score:inherited."""
+    b = tmp_path / "BACKLOG.md"
+    shaped = "spec-panel: 8 (2026-12-01, body:0123456789ab, inherited:US-IN-01)"
+    body = INHERIT_CHILD.replace("- [ ] AC-01: checkable",
+                                 f"- [ ] AC-01: the gate ignores {shaped} in AC text")
+    body = body.replace("spec-panel: 7.9 (2026-12-11, body:abcdefabcdef, inherited:US-IN-01)\n\n", "")
+    b.write_text(body)
+    reasons = verdict(run(b, "US-IN-02"))["reasons"]
+    assert "no-score" in reasons and "stale-score:inherited" not in reasons
+
+
+def test_quoted_score_shaped_line_not_read_not_excluded_from_digest_inherited(tmp_path):
+    """A `> `-quoted score-shaped line is neither read as a score (would fail the threshold
+    below) nor excluded from the digest (editing it stales the real line)."""
+    g = _gate()
+    b = tmp_path / "BACKLOG.md"
+    body = INHERIT_CHILD.replace(
+        "spec-panel: 7.9 (2026-12-11, body:abcdefabcdef, inherited:US-IN-01)",
+        "> spec-panel: 2.0 (2026-01-01, body:000000000000)\n"
+        "spec-panel: 7.5 (2026-12-11, body:abcdefabcdef)")
+    b.write_text(body)
+    entry, _ = g.find_entry(b, "US-IN-02")
+    b.write_text(b.read_text().replace("abcdefabcdef", g.score_digest(entry, b)))
+    r = run(b, "US-IN-02")
+    assert r.returncode == 0 and verdict(r)["reasons"] == [], r.stdout  # quoted 2.0 not read
+    _edit(b, "> spec-panel: 2.0 (2026-01-01", "> spec-panel: 2.1 (2026-01-01")
+    assert "stale-score" in verdict(run(b, "US-IN-02"))["reasons"], \
+        "the quoted line is part of the digested body"

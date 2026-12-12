@@ -8,4 +8,4 @@
 
 - **List form** (ready 2026-09-26) `[feature]` `[operator]` · **S** — list-form entry.
   - Spec: [spec](spec_ok.md)
-  - spec-panel: 7.5 (2026-09-26, body:DIGEST)
+spec-panel: 7.5 (2026-09-26, body:DIGEST)
