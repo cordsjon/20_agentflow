@@ -329,3 +329,17 @@ drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
 **Ref:** gap:151 rev:9e8915d66c7a4e96baf618cbcfad94fd
 source: gap 151
 drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
+
+## R25 — Show HN: Fewer AI tokens. Better context. No silent information loss — reject
+
+**Artifact:** Show HN: Fewer AI tokens. Better context. No silent information loss — https://news.ycombinator.com/item?id=50776066
+**Question:** does it enhance 20_agentflow?
+**What it does:** [inference] pithio is a Rust context-compression CLI that hooks into coding agents and offers an MCP gateway. It is relevant to 20_agentflow token use. But no active need is established, the stack fit is unproven, and it would add a third-party hook layer over every agent tool output.
+**Evidence:** stored snapshot SHA-256 e324f9bb19b3c84b7f34bc21eaef4c9d8bf5d15014ca7dd478594db188f429ce; runtime capability [unmeasured].
+**Verdict:** reject
+**Justification:** [inference] 20_agentflow orchestrates agents and could benefit from compressing tool output in the loop. session_budget already reports context-budget replay, and 40_mcp-gateway covers the gateway/proxy layer where trimming would live. The missing piece is query-aware compression of tool output with retrievable originals. No recorded pain point shows context overflow or token cost blocking agentflow today. Adopting pithio means a Rust binary installed via curl|sh, global agent hooks across Claude Code/Codex/Cursor, and a bundled embedding model, all outside the Python 3.11/FastAPI stack. That hook would silently rewrite tool output for every project, not just agentflow. The benefits are vendor-reported benchmarks with wide ranges, mostly 'level' accuracy. The integration risk and blast radius outweigh an unestablished gap. This matches the prior rejections of agent-tooling overlays (R15–R24). Revisit if session_budget shows recurring context pressure in agentflow runs.
+**Cost if adopted:** n/a
+**Revisit-if:** —
+**Ref:** gap:168 rev:044960dc2efc4b3aaab4fc7c00ab5f6b
+source: gap 168
+drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
