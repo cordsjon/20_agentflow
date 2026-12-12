@@ -154,6 +154,31 @@ def test_not_found_exit_2(work):
     assert verdict(r)["reasons"] == ["not-found"]
 
 
+def test_id_quoted_in_another_title_resolves_to_owner(tmp_path):
+    """A full-id selector resolves to the entry whose heading owns the id, even when a
+    second story quotes that id later in its title (SPLIT-01's "proven on <id>" made
+    inherit_panels refuse US-CLIREG-VOCAB-OP-01 as ambiguous-id, 2026-12-12). A prefix
+    owner (US-O-1 vs US-O-11) must not be claimed, and two true owners stay ambiguous."""
+    sys.path.insert(0, str(GATE.parent))
+    import dor_gate
+    backlog = tmp_path / "BACKLOG.md"
+    backlog.write_text(
+        "# BACKLOG\n\n## Ready\n\n"
+        "### US-O-11: Owner story `[operator]`\n"
+        "**As a** user, **I want** x, **so that** y.\n- [ ] AC-01: one\n\n"
+        "### US-Q-02: quoting story, proven on US-O-11 `[operator]`\n"
+        "**As a** user, **I want** x, **so that** y.\n- [ ] AC-01: two\n")
+    entry, err = dor_gate.find_entry(backlog, "US-O-11")
+    assert err is None and entry.title.startswith("US-O-11:")
+    _, err = dor_gate.find_entry(backlog, "US-O-1")   # prefix of US-O-11, owner of nothing
+    assert err == "not-found"
+    two_owners = backlog.read_text().replace("US-Q-02: quoting story, proven on US-O-11",
+                                             "US-O-11: second owner")
+    backlog.write_text(two_owners)
+    _, err = dor_gate.find_entry(backlog, "US-O-11")
+    assert err == "ambiguous-id"
+
+
 def test_section_transition_not_absorbed(work):
     r = run(work / "backlog_section_transition.md", "US-T-01", "--skip-score")
     v = verdict(r)

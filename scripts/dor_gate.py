@@ -199,6 +199,15 @@ def _entries(lines: list[str]) -> list[Entry]:
 def _select(entries: list[Entry], selector: str) -> tuple[Entry | None, str | None]:
     if FULL_ID_RE.match(selector):
         hits = [e for e in entries if any(m.group(0) == selector for m in ID_RE.finditer(e.title))]
+        # An entry OWNS the id when its title starts with it (heading shape `<ID>: <text>`,
+        # matched anchored and compared whole, so US-GOV-1 never claims US-GOV-11). A story
+        # merely QUOTING the id later in its title ("… proven on <ID> …") must not make the
+        # owner ambiguous: US-PLANE-RECUT-SPLIT-01's title quotes US-CLIREG-VOCAB-OP-01 and
+        # broke inherit_panels with ambiguous-id (2026-12-12). Two owners stay ambiguous.
+        own = [e for e in hits
+               if (m := ID_RE.match(e.title)) is not None and m.group(0) == selector]
+        if len(own) == 1:
+            hits = own
     else:
         hits = [e for e in entries if selector in e.title]
     if not hits:
