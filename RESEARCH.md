@@ -343,3 +343,17 @@ drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
 **Ref:** gap:168 rev:044960dc2efc4b3aaab4fc7c00ab5f6b
 source: gap 168
 drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
+
+## R26 — Show HN: Halfdesk – An app for each of your AI workflows, on your own agents — reject
+
+**Artifact:** Show HN: Halfdesk – An app for each of your AI workflows, on your own agents — https://news.ycombinator.com/item?id=50839679
+**Question:** does it enhance 20_agentflow?
+**What it does:** [inference] Halfdesk is a cross-platform Electron-style desktop GUI that wraps Claude Code/Codex/Antigravity into per-workflow 'suites' with a marketplace. It overlaps agentflow, flows and mcp-gateway, and it does not match the local-first Python stack.
+**Evidence:** stored snapshot SHA-256 5d40573440d8ffd6a7305af6cc3ae6308c3ee299fbb3a58915d25bfe4ac525b6; runtime capability [unmeasured].
+**Verdict:** reject
+**Justification:** [inference] Nominal gap: a per-workflow GUI layer with approval gates, cost-declared paid actions, scheduling from the tray, plan-limit-aware agent failover, and checkpoint/undo per run. Existing capabilities already cover the core. agentflow/agentflow-demo and flows handle workflow orchestration, mcp-gateway handles MCP connections, main-7 (ASES CLI) handles the skill registry and autopilot scheduling, and claude-usage-systray handles plan-limit visibility. Adopting it would add a heavy npm/desktop runtime and a third-party marketplace trust surface outside the Python/FastAPI single-operator stack. Prior near-identical agent-host GUIs (R18 Crewtree, R19 Skylands, R23 Telesma) were rejected. At most, the approval-card-with-cost and limit-triggered agent handoff ideas could be noted as patterns, not adopted as a dependency.
+**Cost if adopted:** n/a
+**Revisit-if:** —
+**Ref:** gap:169 rev:37809b9cc2cf42a5bad433b282b59c91
+source: gap 169
+drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
