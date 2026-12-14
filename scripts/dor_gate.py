@@ -17,6 +17,15 @@ come from `<BACKLOG dir>/roadmap/plane.yaml` block `agent_ready` (max_acs 4, eff
 verify_key verify, enabled true); an unreadable block fails closed with config-unreadable.
 An `operator` tag (title line or `**Tags:**` line) or `enabled: false` skips these reasons only.
 
+Dependency rules (US-PLANE-DEPS-01): a column-0 `**Depends:**` line (never `**Depends on:**`
+prose, never a blockquoted history copy) names the story ids this entry waits on. `check` builds
+their states with `dependency_states()` — the main checkout's eventlog.db first (last row per id;
+a linked worktree has none of its own, the backlog_add._eventlog_db_path rule), then the
+`## <Stage>` sections of BACKLOG.md and BACKLOG-ARCHIVE.md — and `agent_ready_reasons(...,
+dep_states=...)` adds depends-open:<ids> (stage not Done under `dependency_open`; Parked and
+Stale block), depends-struck:<id>, depends-unknown:<id> and depends-cycle:<ids>. A caller that
+passes no dep_states (None) gets the pre-DEPS-01 behaviour unchanged.
+
 Entry = a title line plus its body. Title forms: a heading `^#{2,4} ` or a
 top-level list item `^- **…**` (its title is the bold text only). A heading entry ends at the next heading of equal
 or higher level; a list entry ends at the next top-level list item or any heading.
@@ -55,6 +64,7 @@ import argparse
 import hashlib
 import json
 import re
+import sqlite3
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -129,7 +139,8 @@ LITE_LINES = {  # reason-suffix -> phrase that must appear (case-insensitive)
 
 # Agent-ready rules (US-PLANE-04): a story an unattended session cannot close fails the gate.
 AGENT_READY_PREFIXES = ("too-many-acs:", "effort:", "no-verify:", "multi-project:",
-                        "open-question:", "outward-step:", "no-value-or-enabler", "config-unreadable:")
+                        "open-question:", "outward-step:", "no-value-or-enabler", "config-unreadable:",
+                        "depends-open:", "depends-struck:", "depends-unknown:", "depends-cycle:")
 AGENT_READY_DEFAULTS = {"max_acs": 4, "efforts": ["S", "M"], "verify_key": "verify", "enabled": True}
 OUTWARD_WORDS = ("publish", "deploy", "rotate", "rotation", "rsync", "lftp", "ftp", "upload", "DNS", "cutover")
 OUTWARD_RE = re.compile(r"\b(?:" + "|".join(map(re.escape, OUTWARD_WORDS)) + r")\b", re.IGNORECASE)
@@ -440,8 +451,172 @@ def _ac_id(line: str) -> str:
     return re.search(r"AC-\d+", line, re.IGNORECASE).group(0)
 
 
-def agent_ready_reasons(entry_lines: list[str], cfg: dict) -> list[str]:
-    """The seven agent-ready rules over the entry's own lines (never the linked spec).
+# ── story dependencies (US-PLANE-DEPS-01) ────────────────────────────────────
+DEPENDS_LINE_RE = re.compile(r"^\*\*Depends:\*\*\s*(.*)$")  # column-0 structured edges; `**Depends on:**` is prose
+_DEP_ID_RE = re.compile(r"US-[A-Z0-9-]+")
+DONE_STAGE = "Done"
+STRUCK_STAGE = "Struck"
+
+
+def dependency_open(stage: "str | None") -> bool:
+    """The one open predicate: a dependency blocks until its stage is Done (plane DECISIONS Q239:
+    Parked, Stale and Struck all block). None (unknown id) is reported separately, not here."""
+    return stage != DONE_STAGE
+
+
+def _split_edges(text: str) -> list[str]:
+    """Comma-split outside parentheses: a note may carry commas inside ``( )``."""
+    parts: list[str] = []
+    depth, cur = 0, []
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        if ch == "," and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur))
+    return parts
+
+
+def _edge_ids(depends_text: str) -> list[str]:
+    """The leading US-… token of each comma item (the rest of the item is its note), order kept,
+    duplicates kept (the map builder drops a repeated id; the gate judges the set)."""
+    ids: list[str] = []
+    for item in _split_edges(depends_text):
+        m = _DEP_ID_RE.match(item.strip())
+        if m:
+            ids.append(m.group(0))
+    return ids
+
+
+def depends_ids(entry_lines: list[str]) -> list[str]:
+    """Ids on the entry's first column-0 `**Depends:**` line. A blockquoted history copy
+    (`> > **Depends:**`) and the `**Depends on:**` prose line yield none."""
+    for ln in entry_lines:
+        if BLOCKQUOTE_RE.match(ln):
+            continue
+        m = DEPENDS_LINE_RE.match(ln)
+        if m:
+            return _edge_ids(m.group(1))
+    return []
+
+
+def _dep_eventlog_db(backlog_path: Path) -> Path:
+    """eventlog.db beside the backlog, resolved to the main checkout for a linked worktree
+    (the backlog_add._eventlog_db_path rule: a worktree copy is a private store). Stdlib-only:
+    the worktree's `.git` file names `gitdir: <main>/.git/worktrees/<name>`."""
+    here = Path(backlog_path).resolve().parent
+    top = next((d for d in (here, *here.parents) if (d / ".git").exists()), None)
+    if top is None or (top / ".git").is_dir():
+        return here / "eventlog.db"
+    try:
+        text = (top / ".git").read_text(encoding="utf-8")
+    except OSError:
+        return here / "eventlog.db"
+    m = re.match(r"gitdir:\s*(.+)", text.strip())
+    gitdir = Path(m.group(1)) if m else None
+    if gitdir is None or gitdir.parent.name != "worktrees" or gitdir.parents[1].name != ".git":
+        return here / "eventlog.db"
+    return gitdir.parents[2] / here.relative_to(top) / "eventlog.db"
+
+
+def _scan_sections(path: Path) -> "tuple[dict[str, str], dict[str, list[str]]]":
+    """One pass over a backlog file: (stage per story id from its `## <Stage>` section,
+    Depends ids per story id). First occurrence of a duplicated id wins, like read_stories."""
+    stages: dict[str, str] = {}
+    edges: dict[str, list[str]] = {}
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return stages, edges
+    stage: "str | None" = None
+    story: "str | None" = None
+    for ln in lines:
+        if ln.startswith("## ") and not ln.startswith("###"):
+            stage, story = ln[3:].strip(), None
+            continue
+        if ln.startswith("### "):
+            m = _DEP_ID_RE.match(ln[4:])
+            story = m.group(0) if m and ln[4 + m.end():4 + m.end() + 1] == ":" else None
+            if story is not None and story not in stages and stage is not None:
+                stages[story] = stage
+            continue
+        if story is not None and story not in edges and not BLOCKQUOTE_RE.match(ln):
+            dm = DEPENDS_LINE_RE.match(ln)
+            if dm:
+                edges[story] = _edge_ids(dm.group(1))
+    return stages, edges
+
+
+def _cycle_through(adj: "dict[str, list[str]]", start: str) -> "tuple[str, ...]":
+    """The node path of a Depends cycle through ``start`` (start first, not repeated), else ()."""
+    stack = [(start, iter(adj.get(start, ())))]
+    path = [start]
+    dead: set[str] = set()
+    while stack:
+        node, it = stack[-1]
+        for nxt in it:
+            if nxt == start:
+                return tuple(path)
+            if nxt in dead or nxt in path:
+                continue
+            path.append(nxt)
+            stack.append((nxt, iter(adj.get(nxt, ()))))
+            break
+        else:
+            dead.add(node)
+            path.pop()
+            stack.pop()
+    return ()
+
+
+def dependency_states(backlog_path: Path, ids: "list[str]", entry_id: "str | None" = None) -> dict:
+    """``{"stages": {id: stage | None}, "cycle": (ids…)}`` for the named dependency ids.
+
+    Stage source, in order: the main checkout's eventlog.db (last row per id, the same
+    MAX(id) rule as eventlog.last), then the `## <Stage>` sections of BACKLOG.md, then
+    BACKLOG-ARCHIVE.md — so a Done or archived id is known; None = unknown everywhere.
+    ``cycle`` is the Depends cycle through ``entry_id`` over BACKLOG.md's live Depends
+    lines, () when entry_id is None or no cycle closes."""
+    backlog_path = Path(backlog_path)
+    want = list(dict.fromkeys(ids))
+    stages: "dict[str, str | None]" = {}
+    db = _dep_eventlog_db(backlog_path)
+    if want and db.exists():
+        try:
+            conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            try:
+                for i in want:
+                    row = conn.execute(
+                        "SELECT to_stage FROM event WHERE story_id=? ORDER BY id DESC LIMIT 1",
+                        (i,)).fetchone()
+                    if row is not None:
+                        stages[i] = row[0]
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            pass
+    section_stages, edges = _scan_sections(backlog_path)
+    missing = [i for i in want if i not in stages]
+    if any(i not in section_stages for i in missing):
+        arch = backlog_path.parent / "BACKLOG-ARCHIVE.md"
+        arch_stages = _scan_sections(arch)[0] if arch.exists() else {}
+    else:
+        arch_stages = {}
+    for i in missing:
+        stages[i] = section_stages.get(i, arch_stages.get(i))
+    cycle = _cycle_through({k: list(dict.fromkeys(v)) for k, v in edges.items()}, entry_id) if entry_id else ()
+    return {"stages": stages, "cycle": cycle}
+
+
+def agent_ready_reasons(entry_lines: list[str], cfg: dict, dep_states: "dict | None" = None) -> list[str]:
+    """The seven agent-ready rules over the entry's own lines (never the linked spec), plus the
+    dependency rules when the caller passes ``dep_states`` (``dependency_states``' shape; None
+    skips them, so a pre-DEPS-01 caller is unchanged).
     Pure: applies no exemption and reads no file; the caller judges track, tag and `enabled`."""
     reasons: list[str] = []
     ac_idx = [i for i, ln in enumerate(entry_lines) if AC_RE.match(ln)]
@@ -471,6 +646,17 @@ def agent_ready_reasons(entry_lines: list[str], cfg: dict) -> list[str]:
         reasons += [f"outward-step:{_ac_id(entry_lines[i])}" for i in ac_idx if OUTWARD_RE.search(entry_lines[i])]
     if not any(METRIC_RE.match(ln) or ENABLER_RE.match(ln) for ln in entry_lines):
         reasons.append("no-value-or-enabler")
+    if dep_states is not None:
+        stages = dep_states.get("stages", {})
+        open_ids = [i for i in sorted(stages)
+                    if stages[i] is not None and stages[i] != STRUCK_STAGE and dependency_open(stages[i])]
+        if open_ids:
+            reasons.append("depends-open:" + ",".join(open_ids))
+        reasons += [f"depends-struck:{i}" for i in sorted(stages) if stages[i] == STRUCK_STAGE]
+        reasons += [f"depends-unknown:{i}" for i in sorted(stages) if stages[i] is None]
+        cycle = tuple(dep_states.get("cycle") or ())
+        if cycle:
+            reasons.append("depends-cycle:" + ",".join(cycle))
     return reasons
 
 
@@ -574,10 +760,13 @@ def load_agent_ready_config(backlog: Path) -> tuple[dict | None, str]:
         return None, str(path)
 
 
-def agent_ready_digest(entry_lines: list[str], backlog: Path, *, legacy: bool = False) -> str:
+def agent_ready_digest(entry_lines: list[str], backlog: Path, *, legacy: bool = False,
+                       dep_states: "dict | None" = None) -> str:
     """Changes whenever the agent-ready verdict may change: the entry text (no State line, ledger
-    ids normalised unless legacy), the Effort value, the tags and plane.yaml's bytes (`defaults`
-    absent, `unreadable`). Never raises."""
+    ids normalised unless legacy), the Effort value, the tags, plane.yaml's bytes (`defaults`
+    absent, `unreadable`) and — when the caller passes ``dep_states`` with any stage or cycle —
+    the sorted id=stage pairs, so a NEEDS-REWORK story is re-judged after its prerequisite
+    closes (US-PLANE-DEPS-01). A dep-less story's digest is unchanged. Never raises."""
     try:
         conf = b"file:" + plane_yaml_path(backlog).read_bytes()
     except (FileNotFoundError, NotADirectoryError):
@@ -587,6 +776,10 @@ def agent_ready_digest(entry_lines: list[str], backlog: Path, *, legacy: bool = 
     h = hashlib.sha256()
     for part in (entry_digest(entry_lines, legacy=legacy), effort_value(entry_lines) or "", ",".join(story_tags(entry_lines))):
         h.update(part.encode("utf-8") + b"\0")
+    if dep_states and (dep_states.get("stages") or dep_states.get("cycle")):
+        stages = dep_states.get("stages", {})
+        pairs = ",".join(f"{i}={stages[i] or 'unknown'}" for i in sorted(stages))
+        h.update(f"deps:{pairs};cycle:{','.join(dep_states.get('cycle') or ())}".encode("utf-8") + b"\0")
     h.update(conf)
     return h.hexdigest()[:12]
 
@@ -633,7 +826,9 @@ def _check(backlog: Path, selector: str, *, track: str | None, skip_score: bool,
         if cfg is None:
             res.reasons.append(f"config-unreadable:{label}")
         elif cfg["enabled"]:
-            res.reasons.extend(agent_ready_reasons(entry.lines, cfg))
+            ids = depends_ids(entry.lines)
+            dep_states = dependency_states(backlog, ids, entry_id=story) if ids else None
+            res.reasons.extend(agent_ready_reasons(entry.lines, cfg, dep_states=dep_states))
     return (0 if res.passed else 1), res
 
 

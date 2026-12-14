@@ -757,3 +757,81 @@ def test_quoted_score_shaped_line_not_read_not_excluded_from_digest_inherited(tm
     _edit(b, "> spec-panel: 2.0 (2026-01-01", "> spec-panel: 2.1 (2026-01-01")
     assert "stale-score" in verdict(run(b, "US-IN-02"))["reasons"], \
         "the quoted line is part of the digested body"
+
+
+# ── story dependencies (US-PLANE-DEPS-01 AC-03) ──────────────────────────────
+DEP_READY = TWO_AC  # agent-ready but for whatever a Depends line adds
+
+
+def _dep_backlog(tmp_path, sections: str) -> Path:
+    b = tmp_path / "BACKLOG.md"
+    b.write_text(sections)
+    return b
+
+
+def _dep_reasons(tmp_path, entry_extra: list[str], sections: str, entry_id: str = "US-X-01"):
+    g = _gate()
+    b = _dep_backlog(tmp_path, sections)
+    cfg, _ = g.load_agent_ready_config(b)
+    lines = DEP_READY + entry_extra
+    ids = g.depends_ids(lines)
+    dep_states = g.dependency_states(b, ids, entry_id=entry_id) if ids else None
+    return [r for r in g.agent_ready_reasons(lines, cfg, dep_states=dep_states)
+            if r.startswith("depends-")]
+
+
+def test_depends_open_dependency_blocks(tmp_path):
+    sections = "# FX\n\n## Ready\n\n### US-D-02: prerequisite\n\n- [ ] AC-01: a\n"
+    assert _dep_reasons(tmp_path, ["**Depends:** US-D-02"], sections) == ["depends-open:US-D-02"]
+
+
+def test_depends_reason_gone_after_dependency_done(tmp_path):
+    sections = "# FX\n\n## Done\n\n### US-D-02: prerequisite\n\n- [ ] AC-01: a\n"
+    assert _dep_reasons(tmp_path, ["**Depends:** US-D-02"], sections) == []
+
+
+def test_depends_unknown_id(tmp_path):
+    sections = "# FX\n\n## Ready\n\n### US-D-02: prerequisite\n"
+    assert _dep_reasons(tmp_path, ["**Depends:** US-GONE-99"], sections) == ["depends-unknown:US-GONE-99"]
+
+
+def test_depends_struck_dependency_is_its_own_reason(tmp_path):
+    sections = "# FX\n\n## Struck\n\n### US-D-02: struck one\n"
+    assert _dep_reasons(tmp_path, ["**Depends:** US-D-02"], sections) == ["depends-struck:US-D-02"]
+
+
+def test_depends_cycle_names_the_cycle(tmp_path):
+    sections = ("# FX\n\n## Ready\n\n### US-X-01: waits\n\n**Depends:** US-D-02\n\n"
+                "### US-D-02: waits back\n\n**Depends:** US-X-01\n")
+    reasons = _dep_reasons(tmp_path, ["**Depends:** US-D-02"], sections)
+    assert "depends-cycle:US-X-01,US-D-02" in reasons
+
+
+def test_depends_none_dep_states_skips_the_rules(tmp_path):
+    """A pre-DEPS-01 caller (no dep_states) is unchanged, Depends line or not."""
+    g = _gate()
+    cfg, _ = g.load_agent_ready_config(tmp_path / "BACKLOG.md")
+    lines = DEP_READY + ["**Depends:** US-GONE-99"]
+    assert [r for r in g.agent_ready_reasons(lines, cfg) if r.startswith("depends-")] == []
+    assert g.agent_ready_reasons(lines, cfg) == g.agent_ready_reasons(lines, cfg, dep_states=None)
+
+
+def test_depends_ids_reads_only_the_live_structured_line():
+    g = _gate()
+    assert g.depends_ids(["**Depends:** US-A-01 (note, with comma), US-B-02"]) == ["US-A-01", "US-B-02"]
+    assert g.depends_ids(["> > **Depends:** US-A-01", "**Depends on:** US-A-01 prose"]) == []
+
+
+def test_depends_eventlog_beats_the_section(tmp_path):
+    """The stage is event-log-first: a Done row outranks the Ready section (stage_of's rule)."""
+    import sqlite3
+    g = _gate()
+    sections = "# FX\n\n## Ready\n\n### US-D-02: prerequisite\n\n- [ ] AC-01: a\n"
+    b = _dep_backlog(tmp_path, sections)
+    conn = sqlite3.connect(tmp_path / "eventlog.db")
+    conn.execute("CREATE TABLE event (id INTEGER PRIMARY KEY, story_id TEXT, to_stage TEXT)")
+    conn.execute("INSERT INTO event(story_id, to_stage) VALUES ('US-D-02', 'Done')")
+    conn.commit()
+    conn.close()
+    st = g.dependency_states(b, ["US-D-02"], entry_id="US-X-01")
+    assert st["stages"] == {"US-D-02": "Done"} and st["cycle"] == ()
