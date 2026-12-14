@@ -369,3 +369,17 @@ drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
 **Cost if adopted:** Rust toolchain pinned at 1.98.0; a vendored source revision with no registry install; `serde` frozen at `=1.0.228` for any in-process host, or an out-of-process worker process to supervise; a new language for agents to emit and for us to review; an operation catalog to define and maintain per host. MIT license is clean and imposes nothing.
 **Revisit-if:** any **one** of these fires — (a) we build or take ownership of an application with a GUI an agent must drive and whose writes must be provably verified, in particular a Rust or Tauri surface (the systray/cockpit line is the only plausible candidate); (b) a DATEV- or bank-class workflow causes a real double-write incident that our Playwright verification could not have caught, making the commit-vs-confirm distinction a measured cost rather than a theoretical one; (c) LeseLang reaches 1.0 with crates published to crates.io, caret-range `serde`, and at least one external production integration we did not write.
 **Ref:** 00_Governance BACKLOG US-GOV-GUI-WRITE-PROOF-01 (Ideation, `c7ff466b0`) — the gap this park exposed, filed tool-agnostically; trigger (b) above is that story's AC-01
+
+## R28 — Show HN: Memnos – shared Postgres memory and message bus for coding agents — reject
+
+**Artifact:** Show HN: Memnos – shared Postgres memory and message bus for coding agents — https://news.ycombinator.com/item?id=50866154
+**Question:** does it enhance 20_agentflow?
+**What it does:** [inference] Memnos offers cross-harness shared memory plus a coordination bus, but it needs an always-on server and a Postgres+pgvector engine. That conflicts with the SQLite local-first stack, it is aimed at teams, and it is early-stage.
+**Evidence:** stored snapshot SHA-256 79ea8359ddf1d751549117f702d3a1fd968aa585bcce310ea31aa4b692046da2; runtime capability [unmeasured].
+**Verdict:** reject
+**Justification:** [inference] Cross-agent shared memory with supersession (valid_from/valid_to) and git-anchored drift detection is a real need. The existing memory tooling (memory_store_inventory, memory_ship_reconcile, aggregate_prompt_library) is file-based and report-only, and it has no temporal supersession. Even so, adopting Memnos would add an always-on server, embedded Postgres+pgvector, local models and hooks across every harness. That conflicts with SQLite + SQLModel + FastAPI local-first. Its main value proposition is team or multi-developer memory, which a single operator does not need. 20_agentflow and 40_mcp-gateway already cover orchestration and MCP. The ideas (supersession, blob_sha drift anchors) are worth borrowing into the existing memory CLIs rather than adopting the engine.
+**Cost if adopted:** n/a
+**Revisit-if:** —
+**Ref:** gap:171 rev:42fcf51a1f664652ba75ab9b05dba18f
+source: gap 171
+drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
