@@ -139,7 +139,8 @@ LITE_LINES = {  # reason-suffix -> phrase that must appear (case-insensitive)
 
 # Agent-ready rules (US-PLANE-04): a story an unattended session cannot close fails the gate.
 AGENT_READY_PREFIXES = ("too-many-acs:", "effort:", "no-verify:", "multi-project:",
-                        "open-question:", "outward-step:", "no-value-or-enabler", "config-unreadable:",
+                        "open-question:", "outward-step:", "no-value-or-enabler",
+                        "scrummaster-needs-enabler-and-metric", "config-unreadable:",
                         "depends-open:", "depends-struck:", "depends-unknown:", "depends-cycle:")
 AGENT_READY_DEFAULTS = {"max_acs": 4, "efforts": ["S", "M"], "verify_key": "verify", "enabled": True}
 OUTWARD_WORDS = ("publish", "deploy", "rotate", "rotation", "rsync", "lftp", "ftp", "upload", "DNS", "cutover")
@@ -646,6 +647,12 @@ def agent_ready_reasons(entry_lines: list[str], cfg: dict, dep_states: "dict | N
         reasons += [f"outward-step:{_ac_id(entry_lines[i])}" for i in ac_idx if OUTWARD_RE.search(entry_lines[i])]
     if not any(METRIC_RE.match(ln) or ENABLER_RE.match(ln) for ln in entry_lines):
         reasons.append("no-value-or-enabler")
+    # US-PLANE-09B AC-02: a scrummaster-filed story must carry BOTH value lines, not
+    # either one — its metric clause is what the weekly review reads back.
+    if "scrummaster" in story_tags(entry_lines) and not (
+            any(METRIC_RE.match(ln) for ln in entry_lines)
+            and any(ENABLER_RE.match(ln) for ln in entry_lines)):
+        reasons.append("scrummaster-needs-enabler-and-metric")
     if dep_states is not None:
         stages = dep_states.get("stages", {})
         open_ids = [i for i in sorted(stages)
