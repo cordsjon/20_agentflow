@@ -810,8 +810,12 @@ def _check(backlog: Path, selector: str, *, track: str | None, skip_score: bool,
         projects = panel_policy.load_projects()           # eager: a stale/missing table fails every story
         si = panel_policy.story_input(backlog, selector)
         text, tags = (si[1], si[2]) if si else (entry.body, set())
-        pol = panel_policy.resolve(text, panel_policy.project_key(backlog), title_tags=tags,
+        key_reasons: list[str] = []
+        key = panel_policy.project_key(backlog, story_id=si[0] if si else story, projects=projects,
+                                       reasons=key_reasons)
+        pol = panel_policy.resolve(text, key, title_tags=tags,
                                    projects=projects, repo_root=backlog.parent)
+        pol.reasons += key_reasons
     except panel_policy.PolicyUnavailable:
         return 1, Result(story=story, track=track or "unknown", reasons=["policy-unavailable"])
     t = _track(entry, track, pol.track)

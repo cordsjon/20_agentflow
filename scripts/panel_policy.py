@@ -78,9 +78,85 @@ def load_projects(path: Path | None = None) -> dict:
     return doc
 
 
-def project_key(backlog: Path, *, use_git: bool = True) -> str | None:
-    """Census key for a BACKLOG: its repo's path relative to ~/projects.
-    Worktrees (…/.worktrees/<repo>/<sid>/…) map to <repo>. Outside ~/projects → None (uncensused)."""
+# --- story owner (US-GOV-COVERAGE-04C AC-03) --------------------------------------
+# Same shapes as backlog_add (_STORY_HEADING_RE, _META_FIELD_RES["tags_raw"], _TAG_TOKEN_RE,
+# _find_story_end); not imported: this module is stdlib-only and vendored.
+_STORY_H3_RE = re.compile(r"^###\s+(US(?:-[A-Za-z0-9]+){2,}):")
+_TAGS_FIELD_RE = re.compile(r"\*\*Tags:\*\*\s*`(.*)`")
+_TAG_TOKEN_RE = re.compile(r"\[([^\[\]]+)\]")
+_PROJECT_TAG = "project:"
+
+
+def _story_end(lines: list[str], start: int) -> int:
+    """backlog_add._find_story_end: stops at `---` or an H1-H3; a closed fence is skipped whole."""
+    i = start + 1
+    while i < len(lines):
+        if lines[i].lstrip().startswith("```"):
+            for j in range(i + 1, len(lines)):
+                if re.match(r"^#{2,3} ", lines[j]):
+                    break
+                if lines[j].lstrip().startswith("```"):
+                    i = j
+                    break
+        elif lines[i].strip() == "---" or re.match(r"^#{1,3} ", lines[i]):
+            return i
+        i += 1
+    return len(lines)
+
+
+def _owner_name(value: str) -> str | None:
+    name = Path(value.strip()).name
+    return None if name in ("", ".", "..") else name
+
+
+def story_project(lines: list[str], story_id: str) -> str | None:
+    """The project that owns `story_id`: its `[project:<name>]` tag, else the nearest `# <name>`
+    H1 above it, else None. A present tag decides alone, even when it reduces to nothing.
+    Every value is reduced to Path(v).name; '', '.' and '..' are None. Normalisation only:
+    callers accept a name only when it matches exactly one known repo or census row."""
+    h1: str | None = None
+    in_fence = False
+    start = None
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if ln.startswith("# "):
+            h1 = ln[2:].strip()
+        elif (m := _STORY_H3_RE.match(ln)) and m.group(1) == story_id:
+            start = i
+            break
+    if start is None:
+        return None
+    block = lines[start:_story_end(lines, start)]
+    hits = [ln for ln in block if "**Priority:**" in ln]
+    meta = ([ln for ln in hits if ln.startswith("**Priority:**")] or hits)[:1]
+    raw = (m.group(1) if meta and (m := _TAGS_FIELD_RE.search(meta[0])) else "")
+    for tag in _TAG_TOKEN_RE.findall(raw):
+        if tag.startswith(_PROJECT_TAG):
+            return _owner_name(tag[len(_PROJECT_TAG):])
+    return _owner_name(h1) if h1 else None
+
+
+def project_key(backlog: Path, *, story_id: str | None = None, projects: dict | None = None,
+                use_git: bool = True, reasons: list[str] | None = None) -> str | None:
+    """Census key for a story. With story_id and projects: the one census row whose
+    Path(project).name is the story's owner (story_project), noted in `reasons` as
+    project:from-story:<name>. Otherwise (no owner, no row, two rows) the BACKLOG's repo
+    path relative to ~/projects. Worktrees (…/.worktrees/<repo>/<sid>/…) map to <repo>.
+    Outside ~/projects → None (uncensused)."""
+    if story_id and projects is not None:
+        try:
+            name = story_project(backlog.read_text(encoding="utf-8").splitlines(), story_id)
+        except OSError:
+            name = None
+        rows = [r for r in projects.get("rows", []) if name and Path(r["project"]).name == name]
+        if len(rows) == 1:
+            if reasons is not None:
+                reasons.append(f"project:from-story:{name}")
+            return rows[0]["project"]
     parts = backlog.resolve().parts if backlog.exists() else backlog.parts
     if ".worktrees" in parts:
         return parts[parts.index(".worktrees") + 1]
@@ -268,9 +344,12 @@ def main(argv: list[str] | None = None) -> int:
         print("not-found: entry", file=sys.stderr)
         return 2
     sid, text, tags = si
-    key = project_key(a.backlog)
     try:
-        pol = resolve(text, key, title_tags=tags, repo_root=a.backlog.parent)
+        projects = load_projects()
+        key_reasons: list[str] = []
+        key = project_key(a.backlog, story_id=sid, projects=projects, reasons=key_reasons)
+        pol = resolve(text, key, title_tags=tags, projects=projects, repo_root=a.backlog.parent)
+        pol.reasons += key_reasons
     except PolicyUnavailable as e:
         print(f"policy-unavailable: {e}", file=sys.stderr)
         return 1
