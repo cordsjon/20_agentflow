@@ -12,6 +12,7 @@ Process raw input and route it into the correct pipeline stage.
 
 ```
 INBOX.md --> BACKLOG.md (Ideation --> Refining --> Ready) --> TODO-Today.md --> DONE-Today.md
+                  ^ this repo's H1 in central, reached only through backlog_add.py --project/--path
 ```
 
 ## Triage Steps
@@ -28,7 +29,7 @@ INBOX.md --> BACKLOG.md (Ideation --> Refining --> Ready) --> TODO-Today.md --> 
 | `[tooling]` | BACKLOG#Ideation | Build, CI, dev experience improvement |
 | `[debt]` | BACKLOG#Ideation | Technical debt, refactoring need |
 
-3. **Write the BACKLOG entry** with classification tag, brief description, and `Next:` action
+3. **Write the BACKLOG entry** with `backlog_add.py add --project <project> --path <main checkout>/BACKLOG.md` (see **Project scope** below) — classification tag, brief description, and `Next:` action. Never a text edit.
 4. **Remove from INBOX** — item moves, it doesn't copy
 5. **STOP** — never implement during triage
 
@@ -64,3 +65,38 @@ After triage completes, suggest next actions:
 - Items in Refining: `/sh:spec-review` to validate specs
 - Ready items: `/sh:workflow` to generate queue
 - Hotfixes: `/sh:kickoff` to resume execution
+
+## Project scope — this repo's stories only
+
+A swapped repo's `BACKLOG.md` is a symlink to `00_Governance/BACKLOG.md`, which holds **every**
+project's stories. Never read or rewrite the whole file. Resolve the repo first:
+
+```bash
+MAIN=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")  # main checkout, never the worktree
+PROJECT=$(basename "$MAIN")            # in 00_Governance the project is: Cross-Project
+BL="$HOME/projects/00_Governance/scripts/backlog_add.py"
+```
+
+**Reading step** — this repo's stories only:
+
+```bash
+python3 "$BL" list --project "$PROJECT" --path "$MAIN/BACKLOG.md"
+```
+
+Without `--path`, `list` reads central. **Exit 2** means the project is unknown — the repo is not
+swapped yet, or its stories carry no `# $PROJECT` H1 and no `[project:$PROJECT]` tag. Then re-run
+`python3 "$BL" list --path "$MAIN/BACKLOG.md"` *without* `--project`, and say so in your output.
+
+**Writing step** — a `backlog_add.py` verb, never a text edit:
+
+```bash
+python3 "$BL" add --project "$PROJECT" --path "$MAIN/BACKLOG.md" --id US-… --title "…" --stage ideation --ac "…"
+python3 "$BL" promote   --id US-… --path "$MAIN/BACKLOG.md"      # stage move
+python3 "$BL" check-ac  --id US-… --path "$MAIN/BACKLOG.md"      # tick an AC
+python3 "$BL" close     --id US-… --path "$MAIN/BACKLOG.md"      # set Done
+```
+
+Always pass `--path "$MAIN/BACKLOG.md"`, the same file the reading step read: without it the verb
+writes central, so in the exit-2 fallback the read and the write would hit different files. If
+`add` reports ``project '# $PROJECT' not found``, fall back to a text edit of `$MAIN/BACKLOG.md`
+and say so in your output.

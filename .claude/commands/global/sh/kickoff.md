@@ -14,7 +14,7 @@ Run at the start of each working session to understand pipeline state and determ
 Read INBOX.md for untriaged items. If any exist, offer to run `/sh:triage`.
 
 ### 1. Check BACKLOG Ready
-Read BACKLOG.md#Ready for items waiting to be queued. If any exist, offer to run `/sh:workflow`.
+List this repo's Ready stories with `backlog_add.py list --project <project> --path <main checkout>/BACKLOG.md` (see **Project scope** below) — never read the whole file. If any exist, offer to run `/sh:workflow`.
 
 ### 2. Check TODO-Today
 Read TODO-Today.md for unchecked `[ ]` items. If any exist, offer to resume `/sh:autopilot`.
@@ -45,3 +45,38 @@ Report the pipeline state concisely:
 - Stale items: [list or "none"]
 - Recommendation: [next action with /sh: command]
 ```
+
+## Project scope — this repo's stories only
+
+A swapped repo's `BACKLOG.md` is a symlink to `00_Governance/BACKLOG.md`, which holds **every**
+project's stories. Never read or rewrite the whole file. Resolve the repo first:
+
+```bash
+MAIN=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")  # main checkout, never the worktree
+PROJECT=$(basename "$MAIN")            # in 00_Governance the project is: Cross-Project
+BL="$HOME/projects/00_Governance/scripts/backlog_add.py"
+```
+
+**Reading step** — this repo's stories only:
+
+```bash
+python3 "$BL" list --project "$PROJECT" --path "$MAIN/BACKLOG.md"
+```
+
+Without `--path`, `list` reads central. **Exit 2** means the project is unknown — the repo is not
+swapped yet, or its stories carry no `# $PROJECT` H1 and no `[project:$PROJECT]` tag. Then re-run
+`python3 "$BL" list --path "$MAIN/BACKLOG.md"` *without* `--project`, and say so in your output.
+
+**Writing step** — a `backlog_add.py` verb, never a text edit:
+
+```bash
+python3 "$BL" add --project "$PROJECT" --path "$MAIN/BACKLOG.md" --id US-… --title "…" --stage ideation --ac "…"
+python3 "$BL" promote   --id US-… --path "$MAIN/BACKLOG.md"      # stage move
+python3 "$BL" check-ac  --id US-… --path "$MAIN/BACKLOG.md"      # tick an AC
+python3 "$BL" close     --id US-… --path "$MAIN/BACKLOG.md"      # set Done
+```
+
+Always pass `--path "$MAIN/BACKLOG.md"`, the same file the reading step read: without it the verb
+writes central, so in the exit-2 fallback the read and the write would hit different files. If
+`add` reports ``project '# $PROJECT' not found``, fall back to a text edit of `$MAIN/BACKLOG.md`
+and say so in your output.
