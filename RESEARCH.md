@@ -383,3 +383,17 @@ drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
 **Ref:** gap:171 rev:42fcf51a1f664652ba75ab9b05dba18f
 source: gap 171
 drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
+
+## R29 — Show HN: The Linked System – AI agents that only learn from work they can prove — reject
+
+**Artifact:** Show HN: The Linked System – AI agents that only learn from work they can prove — https://news.ycombinator.com/item?id=50873662
+**Question:** does it enhance 20_agentflow?
+**What it does:** [inference] Positioning paper for a hash-chained Ed25519 agent action log (AgentProof) plus verified-only training loop. No repo, API, license or self-host path; agentflow already logs actions and the training-distillation loop is out of scope for a single operator.
+**Evidence:** stored snapshot SHA-256 b0ab50ae787dd64c92114dd5c59dbb10a3d8f826a41b7b4deaa24ee67162be5a; runtime capability [unmeasured].
+**Verdict:** reject
+**Justification:** [inference] Candidate gap: tamper-evident (hash-chained, signed) agent action records in 20_agentflow, with provenance overlap in 00_Governance. Existing capabilities: agentflow action logging, findings ledger (report/show/consolidate) and admit/backlog tooling already capture agent work; claims are verified through tests and review, not signatures. The artifact here is a 13-page PDF and a hosted notary service, not an installable component, so there is nothing to integrate and the stack fit with Python/FastAPI/SQLModel/SQLite is unknown. The core novelty, gating model distillation on signed records, targets model training, which agentflow does not do. If tamper evidence is ever wanted, a local hash-chain column over existing logs is a cheaper in-stack option than adopting an external chain. Costs (external dependency, unverified claims, vendor-hosted proofs) outweigh the marginal gap.
+**Cost if adopted:** n/a
+**Revisit-if:** —
+**Ref:** gap:187 rev:d156a8fe1fac43b3bb1ea5d3770c7e26
+source: gap 187
+drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
