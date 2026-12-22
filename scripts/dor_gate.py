@@ -645,6 +645,16 @@ def agent_ready_reasons(entry_lines: list[str], cfg: dict, dep_states: "dict | N
                 and OPEN_Q_RE.search(CODE_SPAN_RE.sub("", ln))]
     if len(ac_idx) >= 2:
         reasons += [f"outward-step:{_ac_id(entry_lines[i])}" for i in ac_idx if OUTWARD_RE.search(entry_lines[i])]
+    # A verify that reads this story's own BACKLOG.md block can pass only on evidence the close writes,
+    # and the runner's agent may not edit BACKLOG.md: such a build fails at verify or protected-path
+    # (00_Governance Q3856: US-CLIREG-AUTODISCOVER-09, US-GOV-COVERAGE-05D). The id comes from the
+    # heading, not ID_PAT, which misses ids ending in a letter (US-GOV-COVERAGE-05D).
+    head = HEADING_RE.match(entry_lines[0]) if entry_lines else None
+    own_id = head.group(2).split(":", 1)[0].strip() if head else ""
+    if own_id:
+        reasons += [f"self-verify:{_ac_id(entry_lines[i])}" for i in ac_idx
+                    if any(verify_re.match(ln) and "BACKLOG.md" in ln and own_id in ln
+                           for ln in entry_lines[i + 1:_body_end(entry_lines, i)])]
     if not any(METRIC_RE.match(ln) or ENABLER_RE.match(ln) for ln in entry_lines):
         reasons.append("no-value-or-enabler")
     # US-PLANE-09B AC-02: a scrummaster-filed story must carry BOTH value lines, not

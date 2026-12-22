@@ -423,6 +423,19 @@ def test_single_ac_outward_story_is_its_own_story(tmp_path):
     assert g.agent_ready_reasons(two, cfg) == ["outward-step:AC-01"]
 
 
+def test_self_verify_reading_own_backlog_block_is_not_agent_ready(tmp_path):
+    """00_Governance Q3856: a verify that greps BACKLOG.md for this story's own id needs close-time evidence
+    the runner's agent may not write. Another story's id, or BACKLOG.md alone, does not count."""
+    g = _gate()
+    cfg, _ = g.load_agent_ready_config(tmp_path / "BACKLOG.md")
+    own = "  - verify: `grep -c 'proposed_new' ~/projects/00_Governance/BACKLOG.md | grep US-GOV-COV-05D`"
+    lines = ["### US-GOV-COV-05D: s", "- [ ] AC-01: a", "  - verify: x", "- [ ] AC-02: b", own,
+             "**Enabler of:** US-Y-01", "**Effort:** S"]
+    assert g.agent_ready_reasons(lines, cfg) == ["self-verify:AC-02"]
+    other = own.replace("US-GOV-COV-05D`", "US-Z-01`")
+    assert g.agent_ready_reasons(lines[:4] + [other] + lines[5:], cfg) == []
+
+
 @pytest.mark.parametrize("sid", ["US-AR-03", "US-AR-07"])  # operator on the title / on the Tags line
 def test_operator_tag_exempts(sid):
     v = verdict(run(FIX / "backlog_agent_ready_fail.md", sid, "--skip-score"))
