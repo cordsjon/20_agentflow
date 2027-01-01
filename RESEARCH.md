@@ -397,3 +397,17 @@ drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
 **Ref:** gap:187 rev:d156a8fe1fac43b3bb1ea5d3770c7e26
 source: gap 187
 drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
+
+## R30 — Show HN: Agent Deck: control deck for AI coding agents (queue, tokens, verified) — reject
+
+**Artifact:** Show HN: Agent Deck: control deck for AI coding agents (queue, tokens, verified) — https://news.ycombinator.com/item?id=51118998
+**Question:** does it enhance 20_agentflow?
+**What it does:** [inference] Agent Deck is a Node.js dashboard for agent queues, tokens and claimed-vs-verified audits. Only its OpenCode adapter exists; Claude Code and Codex are planned. It would add an always-on Node/Docker service beside a Python/FastAPI/SQLite stack.
+**Evidence:** stored snapshot SHA-256 7a947c0ef1d1e4286c4f2542498c92ad95527909b010a8189b9fbbdafe125a2f; runtime capability [unmeasured].
+**Verdict:** reject
+**Justification:** [inference] Partial gap: no registry entry offers a token/quota burn-down view, context-window fill tracking, stuck/loop detection, or a claimed-vs-verified done audit for agent cards. Existing nearby coverage: nightshift_gate (queue-depth gate, open-PR reconcile, blocked-findings ledger), orchestrate (cross-agent handoff validation), nkl-review (pre-sign-off evidence review), main-7 (Claude Code agent/hook build/install), and the queued project_cc_switch_eval_queued. Costs outweigh the gap. The Claude Code adapter is only planned; OpenCode is the sole working adapter. The tool needs a Node.js 20+ runtime plus a Docker collector, a new always-on service outside the Python 3.11 + FastAPI + SQLModel + SQLite stack. Most of its value, queue and verified-done auditing, overlaps nightshift_gate and 20_agentflow patterns that could be extended natively. Revisit once a Claude Code adapter ships.
+**Cost if adopted:** n/a
+**Revisit-if:** —
+**Ref:** gap:214 rev:d835cdc52e624d8e9f1edc914113d1e1
+source: gap 214
+drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
